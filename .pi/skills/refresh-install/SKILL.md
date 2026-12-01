@@ -16,9 +16,9 @@ git log --oneline ORIG_HEAD..HEAD 2>/dev/null   # what the last pull brought in,
 scripts/doctor.sh
 jq .packages settings/settings.json
 pi list
-npm ls --depth=0                                 # non-zero exit = devDeps missing or stale
+npm ls --depth=0                                 # non-zero exit = packages missing or stale
 pi --version
-jq .devDependencies package.json
+jq ".dependencies, .devDependencies" package.json
 ```
 
 Summarize the drift before fixing anything.

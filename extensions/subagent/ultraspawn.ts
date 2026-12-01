@@ -66,6 +66,8 @@ export interface UltraspawnRunOptions {
 	signal?: AbortSignal;
 	runner: ChildRunner;
 	onProgress?: (details: UltraspawnDetails) => void;
+	/** Receives each script log line as it arrives, untruncated; `details.logs` keeps only the last MAX_STORED_LOGS. */
+	onLog?: (text: string) => void;
 	piInvocation?: RunSpec["piInvocation"];
 	/** Overrides for the worktree git operations (default: worktree.ts). */
 	worktrees?: Partial<WorktreeOps>;
@@ -568,6 +570,11 @@ export function runUltraspawn(opts: UltraspawnRunOptions): Promise<UltraspawnRun
 				return;
 			case "log": {
 				const text = String(msg.text);
+				try {
+					opts.onLog?.(text);
+				} catch {
+					/* a throwing callback must not stall the run */
+				}
 				details.logs.push(text.length > MAX_LOG_CHARS ? `${text.slice(0, MAX_LOG_CHARS)}…` : text);
 				if (details.logs.length > MAX_STORED_LOGS) details.logs.splice(0, details.logs.length - MAX_STORED_LOGS);
 				emitThrottled();

@@ -51,8 +51,40 @@ The bundled prompts under [`../../prompts/`](../../prompts/) (`implement.md`, `s
 - Saved ultraspawns: `<name>.js` files with the same function-body form as `script`, starting with a `//` comment header whose first line describes the ultraspawn and whose rest documents `args`. User scope: `~/.pi/agent/ultraspawns/*.js` (symlinks followed; see [`../../ultraspawns/`](../../ultraspawns/)). Project scope: the nearest `.pi/ultraspawns/*.js` at or above cwd, opt-in through `agentScope` exactly like project agents (`"both"` adds them and they win a name clash, `"project"` uses only them). Names match `^[a-z0-9][a-z0-9._-]*$` (case-insensitive). An unknown name is an error listing the available ultraspawns. User-scope ultraspawns discovered at startup are listed in the tool description.
 - Approval: in TUI/RPC sessions every run asks Run / View script / Auto-approve for this project and run / Cancel; the dialog title shows the file path of a saved ultraspawn. When `agentScope` includes project agents and the project has any, the dialog lists them and the user agents they override. Auto-approvals are stored per git toplevel in `~/.pi/agent/ultraspawn-approvals.json`; an auto-approved project runs without a dialog (a notification only). Without a UI (print/json mode), a run proceeds only if the project is auto-approved or it is a user-scope saved ultraspawn run with `agentScope: "user"`; everything else (inline scripts, project ultraspawns, any scope that includes project agents) is refused.
 
+## Library use
+
+`lib.ts` (also exported as `pi-extensions/subagent`) runs ultraspawn scripts and single agents from a headless Node script (Node ≥ 22.18 for TypeScript type stripping). It is the only module external code should import. Children run `pi` from PATH; pass `piCommand` to pin a binary.
+
+```ts
+import { type AgentConfig, runAgent, runScript } from "./extensions/subagent/lib.ts";
+
+const agents: AgentConfig[] = [
+	{ name: "general", description: "General agent", runner: "pi", systemPrompt: "", source: "project", filePath: "agents/general.md" },
+];
+
+// Resolves to the script's return value; rejects unless the run ends with status "done".
+const result = await runScript({
+	script: 'const r = await agent(args.prompt); log("done"); return r.output;',
+	args: { prompt: "Summarize README.md" },
+	cwd: process.cwd(),
+	agents,
+	onLog: (line) => console.error(line),
+});
+
+// A failing child resolves with ok: false and error.
+const { ok, output, error, usage } = await runAgent({ agent: "general", task: "Summarize README.md", cwd: process.cwd(), agents });
+```
+
+Both functions validate every agent with the rules for agent files (plus unique names) and reject on the first invalid one, naming the agent and the field. The library does not do:
+
+- **Approvals:** callers are trusted and run their own scripts; nothing is gated.
+- **Agent discovery:** `~/.pi/agent/agents` and `.pi/agents` are not read; pass every agent in `agents`.
+- **Saved ultraspawns:** pass the script source.
+- **Cursor agents in scripts:** `agent()` rejects them as in the `spawn` tool (`runAgent` runs them).
+
 ## Files
 
+- `lib.ts` — library entry point for headless callers (`runScript`, `runAgent`).
 - `index.ts` — tool registration and params, spend tracking, ultraspawn approval, single/parallel/chain/ultraspawn dispatch.
 - `runner.ts` — child-process runner (`runSingleAgent`, `buildPiArgs`), pi/cursor event parsing, concurrency helper. No TUI imports.
 - `render.ts` — `renderCall` / `renderResult` (incl. ultraspawn progress) and formatting helpers.
@@ -63,7 +95,7 @@ The bundled prompts under [`../../prompts/`](../../prompts/) (`implement.md`, `s
 - `saved-ultraspawns.ts` — discovery and name resolution of saved ultraspawn scripts (user + optional project scope).
 - `approvals.ts` — per-project ultraspawn auto-approval file.
 - `types.ts` — shared types (`SingleResult`, `SubagentDetails`, `SubagentSpend`), constants, pure result helpers.
-- `agents.ts` — filesystem discovery of `*.md` agent definitions (user + optional project scope).
+- `agents.ts` — agent definition validation and filesystem discovery of `*.md` agent definitions (user + optional project scope).
 - `tests/` — `npm test` (node:test, fake runner + real git in temp dirs; needs Node ≥ 22.18 for TypeScript type stripping) and `npm run smoke` (real `pi` children, costs a few cents).
 
 ## Departures from upstream

@@ -11,33 +11,24 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { type AgentConfig, type AgentMode, type AgentRunner, type ThinkingLevel, validateAgentFields } from "./agents.ts";
+import { type AgentConfig, type AgentFields, type AgentRunner, validateAgentFields } from "./agents.ts";
 import { type RunSpec, runSingleAgent } from "./runner.ts";
-import { emptyUsage, getFinalOutput, getResultOutput, isFailedResult, type SingleResult, type UsageStats } from "./types.ts";
+import { emptyUsage, errorMessage, getFinalOutput, getResultOutput, isFailedResult, type SingleResult, type UsageStats } from "./types.ts";
 import { runUltraspawn } from "./ultraspawn.ts";
 
 export type { AgentMode, AgentRunner, ThinkingLevel } from "./agents.ts";
 export type { UsageStats } from "./types.ts";
 
 /** An agent as the library takes it: the frontmatter fields of an agent file plus its body as `systemPrompt`. */
-export interface AgentDefinition {
-	name: string;
-	description: string;
-	/** Appended to pi's system prompt; may be empty. */
-	systemPrompt: string;
+export type AgentDefinition = Omit<AgentFields, "runner"> & {
 	/** Default "pi". Ultraspawn scripts run pi agents only. */
 	runner?: AgentRunner;
-	model?: string;
-	/** pi only. */
-	thinking?: ThinkingLevel;
-	tools?: string[];
-	/** pi only. */
-	excludedTools?: string[];
-	/** cursor only. */
-	mode?: AgentMode;
-}
+	/** The agent's instructions (pi: appended to the system prompt; cursor: embedded in the prompt); may be empty. */
+	systemPrompt: string;
+};
 
-interface CommonOptions {
+/** Options shared by `runScript` and `runAgent`. */
+export interface CommonOptions {
 	/** Working directory of the child agents. */
 	cwd: string;
 	/** Every agent the run may use; validated like agent files, and an invalid one rejects the call. */
@@ -56,11 +47,11 @@ export interface RunScriptOptions extends CommonOptions {
 	name?: string;
 	/** Max concurrent child agents; default 16 (also when not a finite number). */
 	concurrency?: number;
-	/** Receives each `log()` entry once, in order, untruncated; an entry may contain newlines. */
+	/** Receives each `log()` entry once, in order, untruncated; an entry may contain newlines. Errors it throws are ignored. */
 	onLog?: (text: string) => void;
 	/**
 	 * Called once when the run ends, also when it fails or aborts, with the usage summed over every child
-	 * process; `contextTokens` is the largest single child's.
+	 * process; `contextTokens` is the largest single child's. Errors it throws are ignored.
 	 */
 	onUsage?: (usage: UsageStats) => void;
 }
@@ -83,16 +74,18 @@ export interface RunAgentOptions extends CommonOptions {
 	task: string;
 }
 
-export interface RunAgentResult {
-	ok: boolean;
-	/** Final assistant text; may be partial or empty when `ok` is false. */
-	output: string;
-	/** Set only when `ok` is false: "aborted" when `signal` stopped the child, otherwise "error". */
-	reason?: "error" | "aborted";
-	/** Why the run failed; set only when `ok` is false. */
-	error?: string;
-	usage: UsageStats;
-}
+/** Result of `runAgent`; `reason` and `error` are set exactly when `ok` is false. */
+export type RunAgentResult =
+	| { ok: true; output: string; reason?: undefined; error?: undefined; usage: UsageStats }
+	| {
+			ok: false;
+			/** Final assistant text so far; may be empty. */
+			output: string;
+			/** "aborted" when `signal` stopped the child, otherwise "error". */
+			reason: "error" | "aborted";
+			error: string;
+			usage: UsageStats;
+	  };
 
 /** Validated, normalized internal configs for `agents`; throws on the first invalid agent or duplicate name. */
 function toAgentConfigs(agents: AgentDefinition[]): AgentConfig[] {
@@ -153,11 +146,16 @@ export async function runScript(options: RunScriptOptions): Promise<unknown> {
 		onLog: options.onLog,
 	});
 	const { status, error, results } = outcome.details;
-	options.onUsage?.(totalUsage(results));
+	try {
+		options.onUsage?.(totalUsage(results));
+	} catch {
+		/* a throwing callback must not replace the run's result or its RunScriptError */
+	}
 	if (status === "done") return outcome.result;
-	const message = `Ultraspawn "${name}" ${status}: ${error ?? "no error reported"}`;
-	if (status === "aborted") throw new RunScriptError("aborted", message, { cause: options.signal?.reason });
-	throw new RunScriptError("failed", message);
+	if (status === "aborted") {
+		throw new RunScriptError("aborted", `Ultraspawn "${name}" aborted`, { cause: options.signal?.reason });
+	}
+	throw new RunScriptError("failed", `Ultraspawn "${name}" failed: ${error ?? "no error reported"}`);
 }
 
 /**
@@ -170,14 +168,20 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
 		const available = agents.map((a) => JSON.stringify(a.name)).join(", ") || "none";
 		throw new Error(`Unknown agent ${JSON.stringify(options.agent)}. Available agents: ${available}`);
 	}
-	const result = await runSingleAgent({
-		defaultCwd: options.cwd,
-		agents,
-		agentName: options.agent,
-		task: options.task,
-		signal: options.signal,
-		piInvocation: piInvocation(options.piCommand),
-	});
+	let result: SingleResult;
+	try {
+		result = await runSingleAgent({
+			defaultCwd: options.cwd,
+			agents,
+			agentName: options.agent,
+			task: options.task,
+			signal: options.signal,
+			piInvocation: piInvocation(options.piCommand),
+		});
+	} catch (err) {
+		// The child could not start, e.g. an unusable temp dir or a task Node refuses as a CLI argument.
+		return { ok: false, output: "", reason: "error", error: errorMessage(err), usage: emptyUsage() };
+	}
 	const output = getFinalOutput(result.messages);
 	if (!isFailedResult(result)) return { ok: true, output, usage: result.usage };
 	const reason = result.stopReason === "aborted" ? "aborted" : "error";

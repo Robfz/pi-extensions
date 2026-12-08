@@ -84,7 +84,13 @@ export type AgentFields = Pick<
 export function validateAgentFields(raw: RawAgentFields): { ok: true; fields: AgentFields } | { ok: false; error: string } {
 	const fail = (error: string) => ({ ok: false as const, error });
 	if (!raw.name) return fail("name is required");
+	if (typeof raw.name !== "string") return fail("name must be a string");
 	if (!raw.description) return fail("description is required");
+	if (typeof raw.description !== "string") return fail("description must be a string");
+
+	// An empty `model:` parses as null and counts as absent; the runner passes the value as a CLI argument.
+	const model = raw.model || undefined;
+	if (model !== undefined && typeof model !== "string") return fail("model must be a string");
 
 	const tools = parseToolList(raw.tools);
 	if (tools === null) return fail("tools must be a comma-separated string or a string array");
@@ -117,14 +123,15 @@ export function validateAgentFields(raw: RawAgentFields): { ok: true; fields: Ag
 	return {
 		ok: true,
 		fields: {
-			name: raw.name as string,
-			description: raw.description as string,
+			name: raw.name,
+			description: raw.description,
 			runner: (raw.runner as AgentRunner) || "pi",
 			tools,
 			excludedTools,
-			model: raw.model as string | undefined,
+			model,
 			thinking: thinking as ThinkingLevel | undefined,
-			mode: raw.mode as AgentMode | undefined,
+			// A falsy mode passed the checks above as absent.
+			mode: (raw.mode || undefined) as AgentMode | undefined,
 		},
 	};
 }

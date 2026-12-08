@@ -13,6 +13,9 @@ describe("validateAgentFields", () => {
 	const invalid: [string, RawAgentFields, RegExp][] = [
 		["missing name", { description: "d" }, /^name is required$/],
 		["missing description", { name: "a" }, /^description is required$/],
+		["non-string name", { name: 123, description: "d" }, /^name must be a string$/],
+		["non-string description", { name: "a", description: { x: 1 } }, /^description must be a string$/],
+		["non-string model", { ...base, model: 42 }, /^model must be a string$/],
 		["tools of another type", { ...base, tools: 3 }, /^tools must be/],
 		["tools with a non-string item", { ...base, tools: ["read", 1] }, /^tools must be/],
 		["excludedTools of another type", { ...base, excludedTools: { bash: true } }, /^excludedTools must be/],
@@ -46,6 +49,13 @@ describe("validateAgentFields", () => {
 				mode: undefined,
 			},
 		});
+	});
+
+	test("treats empty model and mode as absent", () => {
+		const result = validateAgentFields({ ...base, model: null, mode: null });
+		assert.ok(result.ok);
+		assert.equal(result.fields.model, undefined);
+		assert.equal(result.fields.mode, undefined);
 	});
 
 	test("accepts mode on a cursor agent and thinking on a pi agent", () => {

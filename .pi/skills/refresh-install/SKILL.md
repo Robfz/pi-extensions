@@ -1,6 +1,6 @@
 ---
 name: refresh-install
-description: Bring this machine's pi installation (~/.pi/agent) back in sync with this repo — symlinks, settings, pi packages, and editor devDeps. Use after pulling changes, after a fresh clone, or when the user asks to refresh, update, or verify the local pi install.
+description: Bring this machine's pi installation (~/.pi/agent) back in sync with this repo — symlinks, settings, pi packages, and npm packages. Use after pulling changes, after a fresh clone, or when the user asks to refresh, update, or verify the local pi install.
 ---
 
 # Refresh the local pi installation
@@ -50,7 +50,7 @@ pi remove <source>
 
 Packages listed in the repo but missing locally are installed by pi on its next startup.
 
-## 4. Editor devDeps
+## 4. npm packages
 
 If `npm ls --depth=0` failed:
 
@@ -59,9 +59,9 @@ npm install
 npx tsc --noEmit
 ```
 
-pi loads extensions without these packages; they only provide editor types.
+pi loads extensions without these packages; they provide editor types, the tests, and the subagent library's runtime dependencies.
 
-If the global `pi --version` is older than the `@earendil-works/pi-*` range in `package.json`, tell the user to upgrade pi. Don't upgrade it yourself.
+If the global `pi --version` is older than the `@earendil-works/pi-*` version in `package.json`, tell the user to upgrade pi. Don't upgrade it yourself.
 
 ## 5. Verify
 

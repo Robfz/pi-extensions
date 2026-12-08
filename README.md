@@ -62,7 +62,7 @@ For extensions / skills / themes / prompts / ultraspawns, see the per-directory 
 
 `scripts/link.sh` does step 2 for every entry at once (idempotent — safe after a fresh clone), and `scripts/doctor.sh` verifies the wiring.
 
-After pulling or cloning, the project-local `refresh-install` skill (`/skill:refresh-install` from inside this repo) runs the full sync: prunes stale symlinks, relinks, applies settings, removes pi packages the repo no longer lists, and installs devDeps.
+After pulling or cloning, the project-local `refresh-install` skill (`/skill:refresh-install` from inside this repo) runs the full sync: prunes stale symlinks, relinks, applies settings, removes pi packages the repo no longer lists, and installs npm packages.
 
 For settings: add the key to `settings/settings.json`, run `scripts/apply-settings.sh`, commit. See [`settings/README.md`](settings/README.md).
 

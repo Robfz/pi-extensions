@@ -78,7 +78,7 @@ describe("runScript", () => {
 		await assert.rejects(run, (err) => {
 			assert.ok(err instanceof RunScriptError);
 			assert.equal(err.status, "aborted");
-			assert.match(err.message, /aborted/);
+			assert.equal(err.message, 'Ultraspawn "inline" aborted');
 			assert.equal(err.cause, reason);
 			return true;
 		});
@@ -98,6 +98,32 @@ describe("runScript", () => {
 		await assert.rejects(run, /late/);
 		assert.equal(usages.length, 1);
 		assert.equal(usages[0].output, 5);
+	});
+
+	test("onUsage is called on an aborted run", async () => {
+		const usages: UsageStats[] = [];
+		const ac = new AbortController();
+		const run = runScript({
+			...base(),
+			script: 'await agent("a"); log("first done"); await new Promise(() => {});',
+			signal: ac.signal,
+			onLog: () => ac.abort(),
+			onUsage: (u) => usages.push(u),
+		});
+		await assert.rejects(run, (err) => err instanceof RunScriptError && err.status === "aborted");
+		assert.equal(usages.length, 1);
+		assert.equal(usages[0].output, 5);
+	});
+
+	test("a throwing onUsage keeps the result and the RunScriptError", async () => {
+		const onUsage = () => {
+			throw new Error("boom");
+		};
+		assert.equal(await runScript({ ...base(), script: "return 42;", onUsage }), 42);
+		await assert.rejects(
+			runScript({ ...base(), script: 'throw new Error("kaput");', onUsage }),
+			(err) => err instanceof RunScriptError && err.status === "failed",
+		);
 	});
 
 	test("onLog gets every line exactly once, in order, including the last line before return", async () => {
@@ -158,6 +184,25 @@ describe("runAgent", () => {
 		assert.equal(result.ok, false);
 		assert.equal(result.reason, "error");
 		assert.equal(result.error, "fake failure");
+	});
+
+	test("returns ok: false when the child cannot be started", async () => {
+		const result = await runAgent({ ...base(), agent: "general", task: "nul \0 byte" });
+		assert.equal(result.ok, false);
+		assert.equal(result.reason, "error");
+		assert.match(result.error ?? "", /null bytes/);
+	});
+
+	test("passes the agent's settings to the child", async () => {
+		fs.rmSync(marker, { force: true });
+		const agent = piAgent("tuned", { model: "prov/m-1", thinking: "high", excludedTools: ["bash"], systemPrompt: "Be brief." });
+		await runAgent({ cwd: tmp, agents: [agent], agent: "tuned", task: "hi" });
+		const [args] = recordedRuns();
+		const flag = (name: string) => args[args.indexOf(name) + 1];
+		assert.equal(flag("--model"), "prov/m-1");
+		assert.equal(flag("--thinking"), "high");
+		assert.equal(flag("--exclude-tools"), "bash,spawn,subagent");
+		assert.match(flag("--append-system-prompt"), /prompt-tuned\.md$/);
 	});
 
 	test("returns ok: false with reason aborted when the signal aborts", async () => {

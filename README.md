@@ -24,7 +24,7 @@ pi loads each of these from a directory under `~/.pi/agent/`. This repo keeps th
 ├── APPEND_SYSTEM.md   # appended to system prompt → ~/.pi/agent/APPEND_SYSTEM.md (symlinked)
 ├── scripts/           # apply-settings.sh, link.sh, doctor.sh
 ├── .pi/skills/        # project-local skills for working on this repo (not symlinked)
-├── package.json       # devDeps only: @earendil-works/pi-* + typebox, for extension types
+├── package.json       # @earendil-works/pi-* + typebox (extension types, subagent library), typescript
 ├── package-lock.json
 ├── tsconfig.json      # editor-only; pi loads .ts directly, no build step
 ├── README.md
@@ -62,7 +62,7 @@ For extensions / skills / themes / prompts / ultraspawns, see the per-directory 
 
 `scripts/link.sh` does step 2 for every entry at once (idempotent — safe after a fresh clone), and `scripts/doctor.sh` verifies the wiring.
 
-After pulling or cloning, the project-local `refresh-install` skill (`/skill:refresh-install` from inside this repo) runs the full sync: prunes stale symlinks, relinks, applies settings, removes pi packages the repo no longer lists, and installs devDeps.
+After pulling or cloning, the project-local `refresh-install` skill (`/skill:refresh-install` from inside this repo) runs the full sync: prunes stale symlinks, relinks, applies settings, removes pi packages the repo no longer lists, and installs npm packages.
 
 For settings: add the key to `settings/settings.json`, run `scripts/apply-settings.sh`, commit. See [`settings/README.md`](settings/README.md).
 
@@ -73,7 +73,7 @@ Just edit the file in this repo. The symlink means pi sees the change on next se
 If you want type-checking and autocomplete in your editor for extensions:
 
 ```sh
-npm install   # pulls the @earendil-works/pi-* packages, typebox, and typescript as devDeps
+npm install   # pulls the @earendil-works/pi-* packages, typebox, and typescript
 ```
 
 ## Removing

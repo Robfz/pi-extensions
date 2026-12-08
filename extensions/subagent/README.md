@@ -51,8 +51,57 @@ The bundled prompts under [`../../prompts/`](../../prompts/) (`implement.md`, `s
 - Saved ultraspawns: `<name>.js` files with the same function-body form as `script`, starting with a `//` comment header whose first line describes the ultraspawn and whose rest documents `args`. User scope: `~/.pi/agent/ultraspawns/*.js` (symlinks followed; see [`../../ultraspawns/`](../../ultraspawns/)). Project scope: the nearest `.pi/ultraspawns/*.js` at or above cwd, opt-in through `agentScope` exactly like project agents (`"both"` adds them and they win a name clash, `"project"` uses only them). Names match `^[a-z0-9][a-z0-9._-]*$` (case-insensitive). An unknown name is an error listing the available ultraspawns. User-scope ultraspawns discovered at startup are listed in the tool description.
 - Approval: in TUI/RPC sessions every run asks Run / View script / Auto-approve for this project and run / Cancel; the dialog title shows the file path of a saved ultraspawn. When `agentScope` includes project agents and the project has any, the dialog lists them and the user agents they override. Auto-approvals are stored per git toplevel in `~/.pi/agent/ultraspawn-approvals.json`; an auto-approved project runs without a dialog (a notification only). Without a UI (print/json mode), a run proceeds only if the project is auto-approved or it is a user-scope saved ultraspawn run with `agentScope: "user"`; everything else (inline scripts, project ultraspawns, any scope that includes project agents) is refused.
 
+## Library use
+
+`lib.ts` runs ultraspawn scripts and single agents from a headless Node script (Node ≥ 22.19, the minimum of the pi packages; TypeScript runs through type stripping). It is the only module external code should import. Children run `pi` from PATH; pass `piCommand` to pin a binary.
+
+Import it by file path from a checkout. The package also exports it as `pi-extensions/subagent`, which resolves inside this repo and for symlinked installs (`npm link`, `file:`); a copy installed under `node_modules` (git or tarball dependency) needs a TypeScript loader such as tsx or jiti, because Node does not strip types there.
+
+```ts
+import { type AgentDefinition, RunScriptError, runAgent, runScript } from "./extensions/subagent/lib.ts";
+
+// Frontmatter fields of an agent file plus its body; runner defaults to "pi".
+const agents: AgentDefinition[] = [{ name: "general", description: "General agent", systemPrompt: "" }];
+
+// Resolves to the script's return value; rejects with a RunScriptError unless the run ends with status "done".
+try {
+	const result = await runScript({
+		script: 'const r = await agent(args.prompt); log("done"); return r.output;',
+		args: { prompt: "Summarize README.md" },
+		cwd: process.cwd(),
+		agents,
+		onLog: (text) => console.error(text),
+		onUsage: (usage) => console.error(`cost $${usage.cost.toFixed(4)}`), // once, also on failure or abort
+	});
+} catch (err) {
+	if (err instanceof RunScriptError) console.error(err.status, err.message); // "failed" | "aborted"; cause = abort reason
+	throw err;
+}
+
+// A failing or aborted child resolves with ok: false, reason ("error" | "aborted") and error; an unknown agent name rejects.
+const { ok, output, reason, error, usage } = await runAgent({ agent: "general", task: "Summarize README.md", cwd: process.cwd(), agents });
+```
+
+Both functions validate every agent with the rules for agent files (plus unique names and a string `systemPrompt`) and reject on the first invalid one, naming the agent and the field.
+
+Children run in their own process groups, so a Ctrl+C or CI cancellation that kills the calling script leaves them running. A script that can be interrupted should abort the run on the signal and wait for it to settle, which also removes temporary worktrees:
+
+```ts
+const ac = new AbortController();
+for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => ac.abort());
+await runScript({ script, cwd: process.cwd(), agents, signal: ac.signal }).catch((err) => console.error(err.message));
+```
+
+The library does not do:
+
+- **Approvals:** callers are trusted and run their own scripts; nothing is gated.
+- **Agent discovery:** `~/.pi/agent/agents` and `.pi/agents` are not read; pass every agent in `agents`.
+- **Saved ultraspawns:** pass the script source.
+- **Cursor agents in scripts:** `agent()` rejects them as in the `spawn` tool (`runAgent` runs them).
+
 ## Files
 
+- `lib.ts` — library entry point for headless callers (`runScript`, `runAgent`).
 - `index.ts` — tool registration and params, spend tracking, ultraspawn approval, single/parallel/chain/ultraspawn dispatch.
 - `runner.ts` — child-process runner (`runSingleAgent`, `buildPiArgs`), pi/cursor event parsing, concurrency helper. No TUI imports.
 - `render.ts` — `renderCall` / `renderResult` (incl. ultraspawn progress) and formatting helpers.
@@ -63,8 +112,8 @@ The bundled prompts under [`../../prompts/`](../../prompts/) (`implement.md`, `s
 - `saved-ultraspawns.ts` — discovery and name resolution of saved ultraspawn scripts (user + optional project scope).
 - `approvals.ts` — per-project ultraspawn auto-approval file.
 - `types.ts` — shared types (`SingleResult`, `SubagentDetails`, `SubagentSpend`), constants, pure result helpers.
-- `agents.ts` — filesystem discovery of `*.md` agent definitions (user + optional project scope).
-- `tests/` — `npm test` (node:test, fake runner + real git in temp dirs; needs Node ≥ 22.18 for TypeScript type stripping) and `npm run smoke` (real `pi` children, costs a few cents).
+- `agents.ts` — agent definition validation and filesystem discovery of `*.md` agent definitions (user + optional project scope).
+- `tests/` — `npm test` (node:test, fake runner + real git in temp dirs; needs Node ≥ 22.19) and `npm run smoke` (real `pi` children, costs a few cents).
 
 ## Departures from upstream
 

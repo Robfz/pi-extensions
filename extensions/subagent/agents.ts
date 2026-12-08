@@ -60,16 +60,81 @@ function parseToolList(value: unknown): string[] | undefined | null {
 	return list.length > 0 ? list : undefined;
 }
 
-type AgentFrontmatter = {
-	name?: string;
-	description?: string;
-	runner?: string;
-	mode?: string;
-	model?: string;
+/** Agent definition fields before validation, as written in frontmatter or passed by a library caller. */
+export type RawAgentFields = {
+	name?: unknown;
+	description?: unknown;
+	runner?: unknown;
+	mode?: unknown;
+	model?: unknown;
 	thinking?: unknown;
 	tools?: unknown;
 	excludedTools?: unknown;
 };
+
+export type AgentFields = Pick<
+	AgentConfig,
+	"name" | "description" | "runner" | "tools" | "excludedTools" | "model" | "thinking" | "mode"
+>;
+
+/**
+ * Applies the agent definition rules and returns the normalized fields (tool lists split and trimmed,
+ * runner defaulted to pi), or the first invalid field and why.
+ */
+export function validateAgentFields(raw: RawAgentFields): { ok: true; fields: AgentFields } | { ok: false; error: string } {
+	const fail = (error: string) => ({ ok: false as const, error });
+	if (!raw.name) return fail("name is required");
+	if (typeof raw.name !== "string") return fail("name must be a string");
+	if (!raw.description) return fail("description is required");
+	if (typeof raw.description !== "string") return fail("description must be a string");
+
+	// An empty `model:` parses as null and counts as absent; the runner passes the value as a CLI argument.
+	const model = raw.model || undefined;
+	if (model !== undefined && typeof model !== "string") return fail("model must be a string");
+
+	const tools = parseToolList(raw.tools);
+	if (tools === null) return fail("tools must be a comma-separated string or a string array");
+	const excludedTools = parseToolList(raw.excludedTools);
+	if (excludedTools === null) return fail("excludedTools must be a comma-separated string or a string array");
+
+	if (raw.runner && !VALID_RUNNERS.includes(raw.runner as string)) {
+		return fail(`runner ${JSON.stringify(raw.runner)} is not one of: ${VALID_RUNNERS.join(", ")}`);
+	}
+
+	// `mode` is only enforced by the cursor runner; elsewhere the promised read-only restriction would silently not apply.
+	if (raw.mode && !VALID_MODES.includes(raw.mode as string)) {
+		return fail(`mode ${JSON.stringify(raw.mode)} is not one of: ${VALID_MODES.join(", ")}`);
+	}
+	if (raw.mode && raw.runner !== "cursor") return fail("mode is only supported by the cursor runner");
+
+	// An empty `thinking:` parses as null and counts as absent, like the tool lists.
+	const thinking = raw.thinking ?? undefined;
+
+	// `excludedTools` and `thinking` have no cursor-agent equivalent.
+	if (raw.runner === "cursor") {
+		if (excludedTools) return fail("excludedTools is not supported by the cursor runner");
+		if (thinking !== undefined) return fail("thinking is not supported by the cursor runner");
+	}
+
+	if (thinking !== undefined && (typeof thinking !== "string" || !VALID_THINKING.includes(thinking))) {
+		return fail(`thinking ${JSON.stringify(thinking)} is not one of: ${VALID_THINKING.join(", ")}`);
+	}
+
+	return {
+		ok: true,
+		fields: {
+			name: raw.name,
+			description: raw.description,
+			runner: (raw.runner as AgentRunner) || "pi",
+			tools,
+			excludedTools,
+			model,
+			thinking: thinking as ThinkingLevel | undefined,
+			// A falsy mode passed the checks above as absent.
+			mode: (raw.mode || undefined) as AgentMode | undefined,
+		},
+	};
+}
 
 function loadAgentsFromDir(dir: string, source: "user" | "project"): AgentConfig[] {
 	const agents: AgentConfig[] = [];
@@ -98,64 +163,19 @@ function loadAgentsFromDir(dir: string, source: "user" | "project"): AgentConfig
 		}
 
 		// Malformed YAML skips this file without breaking discovery of other agents.
-		let frontmatter: AgentFrontmatter;
+		let frontmatter: RawAgentFields;
 		let body: string;
 		try {
-			({ frontmatter, body } = parseFrontmatter<AgentFrontmatter>(content));
+			({ frontmatter, body } = parseFrontmatter<RawAgentFields>(content));
 		} catch {
 			continue;
 		}
 
-		if (!frontmatter.name || !frontmatter.description) {
-			continue;
-		}
+		// Invalid definitions are skipped so typos surface as "Unknown agent" instead of running with a different configuration.
+		const validated = validateAgentFields(frontmatter);
+		if (!validated.ok) continue;
 
-		const tools = parseToolList(frontmatter.tools);
-		const excludedTools = parseToolList(frontmatter.excludedTools);
-
-		// Skip tool lists that are neither a string nor a string array so they surface as "Unknown agent".
-		if (tools === null || excludedTools === null) {
-			continue;
-		}
-
-		// Skip invalid runner values so typos surface as "Unknown agent" instead of silently using pi.
-		if (frontmatter.runner && !VALID_RUNNERS.includes(frontmatter.runner)) {
-			continue;
-		}
-
-		// Skip invalid mode values for the same reason. `mode` is only enforced by the cursor
-		// runner, so reject it elsewhere rather than silently running without the promised
-		// read-only restriction.
-		if (frontmatter.mode && (!VALID_MODES.includes(frontmatter.mode) || frontmatter.runner !== "cursor")) {
-			continue;
-		}
-
-		// An empty `thinking:` parses as null and counts as absent, like the tool lists.
-		const thinking = frontmatter.thinking ?? undefined;
-
-		// `excludedTools` and `thinking` have no cursor-agent equivalent, so reject them there for the same reason.
-		if ((excludedTools || thinking !== undefined) && frontmatter.runner === "cursor") {
-			continue;
-		}
-
-		// Skip invalid thinking levels so typos surface as "Unknown agent".
-		if (thinking !== undefined && (typeof thinking !== "string" || !VALID_THINKING.includes(thinking))) {
-			continue;
-		}
-
-		agents.push({
-			name: frontmatter.name,
-			description: frontmatter.description,
-			runner: (frontmatter.runner as AgentRunner) || "pi",
-			tools,
-			excludedTools,
-			model: frontmatter.model,
-			thinking: thinking as ThinkingLevel | undefined,
-			mode: frontmatter.mode as AgentMode | undefined,
-			systemPrompt: body,
-			source,
-			filePath,
-		});
+		agents.push({ ...validated.fields, systemPrompt: body, source, filePath });
 	}
 
 	return agents;

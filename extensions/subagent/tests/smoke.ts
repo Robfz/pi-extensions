@@ -15,7 +15,7 @@ import { subagentCost } from "../types.ts";
 import { formatUltraspawnResult, runUltraspawn } from "../ultraspawn.ts";
 import { createIsolatedWorktree } from "../worktree.ts";
 
-const MODEL = process.env.SMOKE_MODEL ?? "claude-haiku-4-5";
+const MODEL = process.env.SMOKE_MODEL ?? "anthropic/claude-haiku-4-5";
 
 const agent: AgentConfig = {
 	name: "smoke",

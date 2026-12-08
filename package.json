@@ -13,13 +13,13 @@
     "smoke": "node extensions/subagent/tests/smoke.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "1.7.0",
-    "@earendil-works/pi-coding-agent": "1.7.0",
-    "@earendil-works/pi-tui": "1.7.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@earendil-works/pi-tui": "1.8.0",
     "typebox": "^1.1.24"
   },
   "devDependencies": {
-    "@earendil-works/pi-agent-core": "1.7.0",
+    "@earendil-works/pi-agent-core": "1.8.0",
     "@types/node": "^25.9.1",
     "typescript": "^5.6.0"
   }

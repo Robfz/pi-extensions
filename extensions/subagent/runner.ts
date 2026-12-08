@@ -353,6 +353,10 @@ export async function runSingleAgent(spec: RunSpec): Promise<SingleResult> {
 							currentResult.usage.contextTokens = usage.totalTokens || 0;
 						}
 						if (!currentResult.model && msg.model) currentResult.model = msg.model;
+						if (!currentResult.provider) {
+							currentResult.provider = msg.provider;
+							currentResult.modelId = msg.responseModel ?? msg.model;
+						}
 						if (msg.stopReason) currentResult.stopReason = msg.stopReason;
 						if (msg.errorMessage) currentResult.errorMessage = msg.errorMessage;
 					}
@@ -400,6 +404,8 @@ export async function runSingleAgent(spec: RunSpec): Promise<SingleResult> {
 					case "system": {
 						if (event.subtype === "init" && typeof event.model === "string" && event.model) {
 							currentResult.model = event.model;
+							currentResult.provider = "cursor";
+							currentResult.modelId = event.model;
 						}
 						break;
 					}

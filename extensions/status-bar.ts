@@ -26,8 +26,9 @@
  *               cache R/W) are intentionally dropped. The `(auto)` flag is also dropped because the
  *               extension API does not expose auto-compact state.
  * - $cost       mirrors pi's footer: assistant usage + usage entries + tool-result usage +
- *               branch-summary/compaction usage, across all branches of the session file.
- *               Rounded up to cents.
+ *               branch-summary/compaction usage, across all branches of the session file,
+ *               minus the subagent extension's usage entries (kind "subagent"), which
+ *               (sa $cost) shows instead. Rounded up to cents.
  * - (sa $cost)  subagent spend from the subagent extension's `subagent:spend` event, rounded up
  *               to cents; shown while any subagent call exists in the session.
  *
@@ -286,10 +287,12 @@ function installFooter(initialCtx: ExtensionContext): void {
 				}
 
 				// -------- line 3 right: $cost [(sub)] [(sa $cost)] pct%/win
-				// Same entries pi's native footer sums, across all branches of the session file.
+				// Same entries pi's native footer sums, across all branches of the session file, except
+				// subagent usage: (sa $cost) covers it, including in-flight calls that have no entry yet.
+				// "subagent" matches SUBAGENT_USAGE_KIND in ./subagent/types.ts.
 				let totalCost = 0;
 				for (const e of ctx.sessionManager.getEntries()) {
-					if (e.type === "usage") totalCost += e.usage.cost.total;
+					if (e.type === "usage") totalCost += e.kind === "subagent" ? 0 : e.usage.cost.total;
 					else if (e.type === "message" && e.message.role === "assistant") totalCost += e.message.usage.cost.total;
 					else if (e.type === "message" && e.message.role === "toolResult") totalCost += e.message.usage?.cost.total ?? 0;
 					else if (e.type === "branch_summary" || e.type === "compaction") totalCost += e.usage?.cost.total ?? 0;

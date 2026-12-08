@@ -1,6 +1,7 @@
 /** Shared types, constants, and pure helpers for the `spawn` tool. */
 
 import type { Message } from "@earendil-works/pi-ai";
+import type { UsageRecord } from "@earendil-works/pi-coding-agent";
 import type { AgentScope } from "./agents.ts";
 
 export type { AgentScope } from "./agents.ts";
@@ -11,6 +12,9 @@ export const COLLAPSED_ITEM_COUNT = 10;
 export const PER_TASK_OUTPUT_CAP = 50 * 1024;
 
 export const SUBAGENT_SPEND_CHANNEL = "subagent:spend";
+
+/** `kind` of the session usage entries recorded for finished subagent calls. */
+export const SUBAGENT_USAGE_KIND = "subagent";
 
 /** Not "subagent": the pi-subagents package registers that name, and pi refuses to load duplicate tool names. */
 export const TOOL_NAME = "spawn";
@@ -33,7 +37,11 @@ export interface SingleResult {
 	messages: Message[];
 	stderr: string;
 	usage: UsageStats;
+	/** Display model: the agent's frontmatter `model` or, without one, the model the child reported. */
 	model?: string;
+	/** Provider and model id from the child's first assistant message (cursor: init event); attribute `usage`. */
+	provider?: string;
+	modelId?: string;
 	durationMs?: number;
 	stopReason?: string;
 	errorMessage?: string;
@@ -212,6 +220,37 @@ export function subagentCost(details: unknown): number {
 	let cost = 0;
 	for (const r of results) cost += r?.usage?.cost ?? 0;
 	return cost;
+}
+
+/**
+ * One session usage record per child process in a SubagentDetails-shaped value, skipping children that used
+ * nothing. UsageStats keeps only the total cost, so the per-category cost fields are 0.
+ */
+export function subagentUsageRecords(details: unknown): UsageRecord[] {
+	const results = (details as Partial<SubagentDetails> | undefined)?.results;
+	if (!Array.isArray(results)) return [];
+	const records: UsageRecord[] = [];
+	for (const r of results) {
+		const u = r?.usage;
+		if (!u) continue;
+		const totalTokens = u.input + u.output + u.cacheRead + u.cacheWrite;
+		if (totalTokens === 0 && u.cost === 0) continue;
+		records.push({
+			kind: SUBAGENT_USAGE_KIND,
+			provider: r.provider ?? "unknown",
+			model: r.modelId ?? r.model ?? "unknown",
+			usage: {
+				input: u.input,
+				output: u.output,
+				cacheRead: u.cacheRead,
+				cacheWrite: u.cacheWrite,
+				totalTokens,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: u.cost },
+			},
+			note: r.agent,
+		});
+	}
+	return records;
 }
 
 export function getResultOutput(result: SingleResult): string {

@@ -22,7 +22,7 @@ pi children are launched with the running pi's own node binary and script; if ei
 
 All runners stream progress into the TUI (collapsed by default, Ctrl+O to expand). Each child runs in its own process group, and abort sends SIGTERM → SIGKILL to the whole group, so grandchildren (tool subprocesses) die with it.
 
-The extension publishes cumulative subagent spend (finished calls across all branches of the session file plus in-flight calls) as `{ cost, hasRun }` on `pi.events` channel `subagent:spend`, re-emitted on every `session_start` and on each subagent tool start/update/end. The [`status-bar`](../status-bar.ts) extension renders it. Cursor runs contribute $0 (cursor-agent reports no dollar cost); aborted calls keep the usage they accrued.
+The extension publishes cumulative subagent spend (finished calls across all branches of the session file plus in-flight calls) as `{ cost, hasRun }` on `pi.events` channel `subagent:spend`, re-emitted on every `session_start` and on each subagent tool start/update/end. The [`status-bar`](../status-bar.ts) extension renders it. Cursor runs contribute $0 (cursor-agent reports no dollar cost); aborted calls keep the usage they accrued. When a call finishes, each child process with nonzero usage is also recorded as a session usage entry via `pi.appendUsage` (`kind: "subagent"`, `note`: agent name, attributed to the provider and model the child reported), so pi's session cost, `/session` stats and per-model breakdown include subagents. Those entries carry tokens and the total cost only.
 
 ## Agent definitions
 
@@ -122,6 +122,7 @@ The library does not do:
 - **Thinking level** (`agents.ts`, `runner.ts`): pi-runner agents can declare `thinking:` to pass `--thinking`.
 - **Ultraspawn mode** (`index.ts`, `ultraspawn.ts`, `saved-ultraspawns.ts`, …): saved and inline orchestration scripts, described above.
 - **Spend event** (`index.ts`): publishes cumulative subagent cost as `{ cost, hasRun }` on `pi.events` channel `subagent:spend` (payload type `SubagentSpend`).
+- **Usage entries** (`index.ts`, `subagentUsageRecords` in `types.ts`): on each `spawn` tool end, one `pi.appendUsage` record per child process with nonzero usage.
 - **Tool name** (`index.ts`): the tool is `spawn` instead of upstream's `subagent`, so it can load next to the [`pi-subagents`](https://github.com/nicobailon/pi-subagents) package, which registers `subagent` (pi refuses duplicate tool names). The pi runner excludes both names from every child.
 - **Dynamic tool description** (`index.ts`): user-scope agents and saved ultraspawns discovered at registration are listed (name + description) in the `spawn` tool description, so the model knows what's available without a failed probe call. New files need a session restart to be advertised (invocation itself always uses fresh discovery).
 

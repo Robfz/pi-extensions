@@ -11,19 +11,37 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { type AgentConfig, validateAgentFields } from "./agents.ts";
+import { type AgentConfig, type AgentMode, type AgentRunner, type ThinkingLevel, validateAgentFields } from "./agents.ts";
 import { type RunSpec, runSingleAgent } from "./runner.ts";
-import { getFinalOutput, getResultOutput, isFailedResult, type UsageStats } from "./types.ts";
+import { emptyUsage, getFinalOutput, getResultOutput, isFailedResult, type SingleResult, type UsageStats } from "./types.ts";
 import { runUltraspawn } from "./ultraspawn.ts";
 
-export type { AgentConfig, AgentMode, AgentRunner, ThinkingLevel } from "./agents.ts";
+export type { AgentMode, AgentRunner, ThinkingLevel } from "./agents.ts";
 export type { UsageStats } from "./types.ts";
+
+/** An agent as the library takes it: the frontmatter fields of an agent file plus its body as `systemPrompt`. */
+export interface AgentDefinition {
+	name: string;
+	description: string;
+	/** Appended to pi's system prompt; may be empty. */
+	systemPrompt: string;
+	/** Default "pi". Ultraspawn scripts run pi agents only. */
+	runner?: AgentRunner;
+	model?: string;
+	/** pi only. */
+	thinking?: ThinkingLevel;
+	tools?: string[];
+	/** pi only. */
+	excludedTools?: string[];
+	/** cursor only. */
+	mode?: AgentMode;
+}
 
 interface CommonOptions {
 	/** Working directory of the child agents. */
 	cwd: string;
 	/** Every agent the run may use; validated like agent files, and an invalid one rejects the call. */
-	agents: AgentConfig[];
+	agents: AgentDefinition[];
 	signal?: AbortSignal;
 	/** Command that starts pi; default `pi` on PATH. */
 	piCommand?: string;
@@ -40,6 +58,23 @@ export interface RunScriptOptions extends CommonOptions {
 	concurrency?: number;
 	/** Receives each `log()` entry once, in order, untruncated; an entry may contain newlines. */
 	onLog?: (text: string) => void;
+	/**
+	 * Called once when the run ends, also when it fails or aborts, with the usage summed over every child
+	 * process; `contextTokens` is the largest single child's.
+	 */
+	onUsage?: (usage: UsageStats) => void;
+}
+
+/** Rejection of `runScript` when the run does not finish with status "done". */
+export class RunScriptError extends Error {
+	/** "failed": the script threw or could not run; "aborted": `signal` aborted. `cause` is the signal's reason. */
+	readonly status: "failed" | "aborted";
+
+	constructor(status: "failed" | "aborted", message: string, options?: { cause?: unknown }) {
+		super(message, options);
+		this.name = "RunScriptError";
+		this.status = status;
+	}
 }
 
 export interface RunAgentOptions extends CommonOptions {
@@ -52,13 +87,15 @@ export interface RunAgentResult {
 	ok: boolean;
 	/** Final assistant text; may be partial or empty when `ok` is false. */
 	output: string;
+	/** Set only when `ok` is false: "aborted" when `signal` stopped the child, otherwise "error". */
+	reason?: "error" | "aborted";
 	/** Why the run failed; set only when `ok` is false. */
 	error?: string;
 	usage: UsageStats;
 }
 
-/** Validated, normalized copies of `agents`; throws on the first invalid agent or duplicate name. */
-function validateAgents(agents: AgentConfig[]): AgentConfig[] {
+/** Validated, normalized internal configs for `agents`; throws on the first invalid agent or duplicate name. */
+function toAgentConfigs(agents: AgentDefinition[]): AgentConfig[] {
 	const names = new Set<string>();
 	return agents.map((agent, i) => {
 		const label = typeof agent.name === "string" && agent.name ? JSON.stringify(agent.name) : `at index ${i}`;
@@ -69,7 +106,8 @@ function validateAgents(agents: AgentConfig[]): AgentConfig[] {
 		if (typeof agent.systemPrompt !== "string") throw invalid("systemPrompt must be a string");
 		if (names.has(result.fields.name)) throw invalid("duplicate name");
 		names.add(result.fields.name);
-		return { ...agent, ...result.fields };
+		// `source` and `filePath` describe discovered agent files and only feed the spawn tool's rendering.
+		return { ...result.fields, systemPrompt: agent.systemPrompt, source: "user", filePath: "<library>" };
 	});
 }
 
@@ -77,12 +115,26 @@ function piInvocation(piCommand = "pi"): NonNullable<RunSpec["piInvocation"]> {
 	return (args) => ({ command: piCommand, args });
 }
 
+function totalUsage(results: SingleResult[]): UsageStats {
+	const total = emptyUsage();
+	for (const { usage } of results) {
+		total.input += usage.input;
+		total.output += usage.output;
+		total.cacheRead += usage.cacheRead;
+		total.cacheWrite += usage.cacheWrite;
+		total.cost += usage.cost;
+		total.turns += usage.turns;
+		total.contextTokens = Math.max(total.contextTokens, usage.contextTokens);
+	}
+	return total;
+}
+
 /**
- * Runs an ultraspawn script and resolves to its return value. Rejects when the run ends with any status
- * other than "done" (script error, abort), with the status and the reported error in the message.
+ * Runs an ultraspawn script and resolves to its return value. Rejects with a RunScriptError when the run
+ * ends with any other status than "done" (script error, abort).
  */
 export async function runScript(options: RunScriptOptions): Promise<unknown> {
-	const agents = validateAgents(options.agents);
+	const agents = toAgentConfigs(options.agents);
 	const name = options.name ?? "inline";
 	const outcome = await runUltraspawn({
 		runId: `lib-${randomUUID()}`,
@@ -100,9 +152,12 @@ export async function runScript(options: RunScriptOptions): Promise<unknown> {
 		piInvocation: piInvocation(options.piCommand),
 		onLog: options.onLog,
 	});
-	const { status, error } = outcome.details;
-	if (status !== "done") throw new Error(`Ultraspawn "${name}" ${status}: ${error ?? "no error reported"}`);
-	return outcome.result;
+	const { status, error, results } = outcome.details;
+	options.onUsage?.(totalUsage(results));
+	if (status === "done") return outcome.result;
+	const message = `Ultraspawn "${name}" ${status}: ${error ?? "no error reported"}`;
+	if (status === "aborted") throw new RunScriptError("aborted", message, { cause: options.signal?.reason });
+	throw new RunScriptError("failed", message);
 }
 
 /**
@@ -110,7 +165,7 @@ export async function runScript(options: RunScriptOptions): Promise<unknown> {
  * `agent` name missing from `agents` reject.
  */
 export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult> {
-	const agents = validateAgents(options.agents);
+	const agents = toAgentConfigs(options.agents);
 	if (!agents.some((a) => a.name === options.agent)) {
 		const available = agents.map((a) => JSON.stringify(a.name)).join(", ") || "none";
 		throw new Error(`Unknown agent ${JSON.stringify(options.agent)}. Available agents: ${available}`);
@@ -124,6 +179,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
 		piInvocation: piInvocation(options.piCommand),
 	});
 	const output = getFinalOutput(result.messages);
-	if (isFailedResult(result)) return { ok: false, output, error: getResultOutput(result), usage: result.usage };
-	return { ok: true, output, usage: result.usage };
+	if (!isFailedResult(result)) return { ok: true, output, usage: result.usage };
+	const reason = result.stopReason === "aborted" ? "aborted" : "error";
+	return { ok: false, output, reason, error: getResultOutput(result), usage: result.usage };
 }

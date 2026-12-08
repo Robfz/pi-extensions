@@ -58,23 +58,28 @@ The bundled prompts under [`../../prompts/`](../../prompts/) (`implement.md`, `s
 Import it by file path from a checkout. The package also exports it as `pi-extensions/subagent`, which resolves inside this repo and for symlinked installs (`npm link`, `file:`); a copy installed under `node_modules` (git or tarball dependency) needs a TypeScript loader such as tsx or jiti, because Node does not strip types there.
 
 ```ts
-import { type AgentConfig, runAgent, runScript } from "./extensions/subagent/lib.ts";
+import { type AgentDefinition, RunScriptError, runAgent, runScript } from "./extensions/subagent/lib.ts";
 
-const agents: AgentConfig[] = [
-	{ name: "general", description: "General agent", runner: "pi", systemPrompt: "", source: "project", filePath: "agents/general.md" },
-];
+// Frontmatter fields of an agent file plus its body; runner defaults to "pi".
+const agents: AgentDefinition[] = [{ name: "general", description: "General agent", systemPrompt: "" }];
 
-// Resolves to the script's return value; rejects unless the run ends with status "done".
-const result = await runScript({
-	script: 'const r = await agent(args.prompt); log("done"); return r.output;',
-	args: { prompt: "Summarize README.md" },
-	cwd: process.cwd(),
-	agents,
-	onLog: (text) => console.error(text),
-});
+// Resolves to the script's return value; rejects with a RunScriptError unless the run ends with status "done".
+try {
+	const result = await runScript({
+		script: 'const r = await agent(args.prompt); log("done"); return r.output;',
+		args: { prompt: "Summarize README.md" },
+		cwd: process.cwd(),
+		agents,
+		onLog: (text) => console.error(text),
+		onUsage: (usage) => console.error(`cost $${usage.cost.toFixed(4)}`), // once, also on failure or abort
+	});
+} catch (err) {
+	if (err instanceof RunScriptError) console.error(err.status, err.message); // "failed" | "aborted"; cause = abort reason
+	throw err;
+}
 
-// A failing or aborted child resolves with ok: false and error; an unknown agent name rejects.
-const { ok, output, error, usage } = await runAgent({ agent: "general", task: "Summarize README.md", cwd: process.cwd(), agents });
+// A failing or aborted child resolves with ok: false, reason ("error" | "aborted") and error; an unknown agent name rejects.
+const { ok, output, reason, error, usage } = await runAgent({ agent: "general", task: "Summarize README.md", cwd: process.cwd(), agents });
 ```
 
 Both functions validate every agent with the rules for agent files (plus unique names and a string `systemPrompt`) and reject on the first invalid one, naming the agent and the field.

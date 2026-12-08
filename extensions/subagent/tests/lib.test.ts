@@ -6,7 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { type AgentConfig, runAgent, runScript } from "../lib.ts";
+import { type AgentDefinition, RunScriptError, runAgent, runScript, type UsageStats } from "../lib.ts";
 import { piAgent } from "./fake-runner.ts";
 
 const FAKE_PI = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-pi.js");
@@ -46,7 +46,7 @@ after(() => {
 	fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-const agents = (): AgentConfig[] => [piAgent("general"), piAgent("reviewer", { thinking: "high" })];
+const agents = (): AgentDefinition[] => [piAgent("general"), piAgent("reviewer", { thinking: "high" })];
 const base = () => ({ cwd: tmp, agents: agents() });
 
 /** Argument lists of the fake pi runs since the marker was last cleared. */
@@ -61,15 +61,43 @@ describe("runScript", () => {
 		assert.deepEqual(result, { n: 42, list: [1, 2] });
 	});
 
-	test("rejects with the status and error when the script throws", async () => {
-		await assert.rejects(runScript({ ...base(), name: "boom", script: 'throw new Error("kaput");' }), /"boom" failed: .*kaput/);
+	test("rejects with a failed RunScriptError when the script throws", async () => {
+		await assert.rejects(runScript({ ...base(), name: "boom", script: 'throw new Error("kaput");' }), (err) => {
+			assert.ok(err instanceof RunScriptError);
+			assert.equal(err.status, "failed");
+			assert.match(err.message, /"boom" failed: .*kaput/);
+			return true;
+		});
 	});
 
-	test("rejects with the status when the signal aborts", async () => {
+	test("rejects with an aborted RunScriptError carrying the abort reason when the signal aborts", async () => {
 		const ac = new AbortController();
 		const run = runScript({ ...base(), script: "await new Promise(() => {});", signal: ac.signal });
-		setTimeout(() => ac.abort(), 100);
-		await assert.rejects(run, /aborted/);
+		const reason = new Error("stop");
+		setTimeout(() => ac.abort(reason), 100);
+		await assert.rejects(run, (err) => {
+			assert.ok(err instanceof RunScriptError);
+			assert.equal(err.status, "aborted");
+			assert.match(err.message, /aborted/);
+			assert.equal(err.cause, reason);
+			return true;
+		});
+	});
+
+	test("onUsage gets the usage summed over every child", async () => {
+		const usages: UsageStats[] = [];
+		const script = 'await agent("a"); await agent("b", { agent: "reviewer" }); return 1;';
+		await runScript({ ...base(), script, onUsage: (u) => usages.push(u) });
+		assert.equal(usages.length, 1);
+		assert.deepEqual(usages[0], { input: 6, output: 10, cacheRead: 0, cacheWrite: 0, cost: 0.02, contextTokens: 8, turns: 2 });
+	});
+
+	test("onUsage is called before a failed run rejects", async () => {
+		const usages: UsageStats[] = [];
+		const run = runScript({ ...base(), script: 'await agent("a"); throw new Error("late");', onUsage: (u) => usages.push(u) });
+		await assert.rejects(run, /late/);
+		assert.equal(usages.length, 1);
+		assert.equal(usages[0].output, 5);
 	});
 
 	test("onLog gets every line exactly once, in order, including the last line before return", async () => {
@@ -128,7 +156,20 @@ describe("runAgent", () => {
 	test("returns ok: false with the error for a failing child", async () => {
 		const result = await runAgent({ ...base(), agent: "general", task: "please FAIL" });
 		assert.equal(result.ok, false);
+		assert.equal(result.reason, "error");
 		assert.equal(result.error, "fake failure");
+	});
+
+	test("returns ok: false with reason aborted when the signal aborts", async () => {
+		const result = await runAgent({ ...base(), agent: "general", task: "hi", signal: AbortSignal.abort() });
+		assert.equal(result.ok, false);
+		assert.equal(result.reason, "aborted");
+	});
+
+	test("takes agents without file metadata", async () => {
+		const agents: AgentDefinition[] = [{ name: "min", description: "Minimal agent", systemPrompt: "" }];
+		const result = await runAgent({ cwd: tmp, agents, agent: "min", task: "hi" });
+		assert.equal(result.output, "path-pi Task: hi");
 	});
 
 	test("rejects an agent name missing from agents before any child starts", async () => {
@@ -139,7 +180,7 @@ describe("runAgent", () => {
 
 	test("normalizes agent fields the way agent files are read", async () => {
 		fs.rmSync(marker, { force: true });
-		const loose = { ...piAgent("loose"), runner: undefined, tools: "read, bash" } as unknown as AgentConfig;
+		const loose = { ...piAgent("loose"), runner: undefined, tools: "read, bash" } as unknown as AgentDefinition;
 		const result = await runAgent({ cwd: tmp, agents: [loose], agent: "loose", task: "hi" });
 		assert.equal(result.ok, true);
 		const [args] = recordedRuns();
@@ -148,7 +189,7 @@ describe("runAgent", () => {
 });
 
 describe("agent validation", () => {
-	const cases: [string, AgentConfig[], RegExp][] = [
+	const cases: [string, AgentDefinition[], RegExp][] = [
 		["bad thinking level", [piAgent("general"), piAgent("deep", { thinking: "huge" as never })], /"deep".*thinking "huge"/],
 		["unknown runner", [piAgent("general"), piAgent("ext", { runner: "docker" as never })], /"ext".*runner "docker"/],
 		["duplicate name", [piAgent("general"), piAgent("general", { model: "x" })], /"general".*duplicate/],

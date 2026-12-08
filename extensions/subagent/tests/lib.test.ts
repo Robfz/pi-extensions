@@ -49,6 +49,12 @@ after(() => {
 const agents = (): AgentConfig[] => [piAgent("general"), piAgent("reviewer", { thinking: "high" })];
 const base = () => ({ cwd: tmp, agents: agents() });
 
+/** Argument lists of the fake pi runs since the marker was last cleared. */
+function recordedRuns(): string[][] {
+	if (!fs.existsSync(marker)) return [];
+	return fs.readFileSync(marker, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+}
+
 describe("runScript", () => {
 	test("resolves to the script's return value", async () => {
 		const result = await runScript({ ...base(), script: "return { n: args.n * 2, list: [1, 2] };", args: { n: 21 } });
@@ -72,6 +78,31 @@ describe("runScript", () => {
 		const script = `for (let i = 0; i < 600; i++) log("line " + i); await agent("pause"); log("final"); return 1;`;
 		await runScript({ ...base(), script, onLog: (line) => lines.push(line) });
 		assert.deepEqual(lines, [...Array.from({ length: 600 }, (_, i) => `line ${i}`), "final"]);
+	});
+
+	test("onLog gets entries longer than the stored log limit in full", async () => {
+		const lines: string[] = [];
+		await runScript({ ...base(), script: 'log("x".repeat(5000)); return 1;', onLog: (line) => lines.push(line) });
+		assert.deepEqual(lines, ["x".repeat(5000)]);
+	});
+
+	test("a throwing onLog does not break the run", async () => {
+		const onLog = () => {
+			throw new Error("boom");
+		};
+		assert.equal(await runScript({ ...base(), script: 'log("a"); log("b"); return "ok";', onLog }), "ok");
+	});
+
+	test("a non-finite concurrency falls back to the default", async () => {
+		// The signal bounds the run: a NaN limit used as is would never start the agent.
+		const signal = AbortSignal.timeout(5000);
+		const result = await runScript({ ...base(), concurrency: Number.NaN, signal, script: 'return (await agent("hi")).ok;' });
+		assert.equal(result, true);
+	});
+
+	test("piCommand overrides the pi command for agent() children", async () => {
+		const result = await runScript({ ...base(), piCommand: pinnedPi, script: 'return (await agent("hi")).output;' });
+		assert.match(String(result), /^pinned-pi Task: hi/);
 	});
 
 	test("agent() children run `pi` from PATH, not process.argv[1]", async () => {
@@ -99,6 +130,21 @@ describe("runAgent", () => {
 		assert.equal(result.ok, false);
 		assert.equal(result.error, "fake failure");
 	});
+
+	test("rejects an agent name missing from agents before any child starts", async () => {
+		fs.rmSync(marker, { force: true });
+		await assert.rejects(runAgent({ ...base(), agent: "nope", task: "x" }), /Unknown agent "nope". Available agents: "general", "reviewer"/);
+		assert.deepEqual(recordedRuns(), []);
+	});
+
+	test("normalizes agent fields the way agent files are read", async () => {
+		fs.rmSync(marker, { force: true });
+		const loose = { ...piAgent("loose"), runner: undefined, tools: "read, bash" } as unknown as AgentConfig;
+		const result = await runAgent({ cwd: tmp, agents: [loose], agent: "loose", task: "hi" });
+		assert.equal(result.ok, true);
+		const [args] = recordedRuns();
+		assert.equal(args[args.indexOf("--tools") + 1], "read,bash");
+	});
 });
 
 describe("agent validation", () => {
@@ -106,13 +152,15 @@ describe("agent validation", () => {
 		["bad thinking level", [piAgent("general"), piAgent("deep", { thinking: "huge" as never })], /"deep".*thinking "huge"/],
 		["unknown runner", [piAgent("general"), piAgent("ext", { runner: "docker" as never })], /"ext".*runner "docker"/],
 		["duplicate name", [piAgent("general"), piAgent("general", { model: "x" })], /"general".*duplicate/],
+		["missing name", [piAgent("general"), piAgent("")], /agent at index 1: name is required/],
+		["missing systemPrompt", [piAgent("general"), piAgent("bare", { systemPrompt: undefined as never })], /"bare".*systemPrompt/],
 	];
 	for (const [label, invalid, message] of cases) {
 		test(`${label} rejects before any child starts`, async () => {
 			fs.rmSync(marker, { force: true });
 			await assert.rejects(runScript({ cwd: tmp, agents: invalid, script: 'return (await agent("x")).ok;' }), message);
 			await assert.rejects(runAgent({ cwd: tmp, agents: invalid, agent: "general", task: "x" }), message);
-			assert.equal(fs.existsSync(marker), false);
+			assert.deepEqual(recordedRuns(), []);
 		});
 	}
 });

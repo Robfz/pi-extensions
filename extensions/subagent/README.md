@@ -53,7 +53,9 @@ The bundled prompts under [`../../prompts/`](../../prompts/) (`implement.md`, `s
 
 ## Library use
 
-`lib.ts` (also exported as `pi-extensions/subagent`) runs ultraspawn scripts and single agents from a headless Node script (Node ≥ 22.18 for TypeScript type stripping). It is the only module external code should import. Children run `pi` from PATH; pass `piCommand` to pin a binary.
+`lib.ts` runs ultraspawn scripts and single agents from a headless Node script (Node ≥ 22.19, the minimum of the pi packages; TypeScript runs through type stripping). It is the only module external code should import. Children run `pi` from PATH; pass `piCommand` to pin a binary.
+
+Import it by file path from a checkout. The package also exports it as `pi-extensions/subagent`, which resolves inside this repo and for symlinked installs (`npm link`, `file:`); a copy installed under `node_modules` (git or tarball dependency) needs a TypeScript loader such as tsx or jiti, because Node does not strip types there.
 
 ```ts
 import { type AgentConfig, runAgent, runScript } from "./extensions/subagent/lib.ts";
@@ -68,14 +70,24 @@ const result = await runScript({
 	args: { prompt: "Summarize README.md" },
 	cwd: process.cwd(),
 	agents,
-	onLog: (line) => console.error(line),
+	onLog: (text) => console.error(text),
 });
 
-// A failing child resolves with ok: false and error.
+// A failing or aborted child resolves with ok: false and error; an unknown agent name rejects.
 const { ok, output, error, usage } = await runAgent({ agent: "general", task: "Summarize README.md", cwd: process.cwd(), agents });
 ```
 
-Both functions validate every agent with the rules for agent files (plus unique names) and reject on the first invalid one, naming the agent and the field. The library does not do:
+Both functions validate every agent with the rules for agent files (plus unique names and a string `systemPrompt`) and reject on the first invalid one, naming the agent and the field.
+
+Children run in their own process groups, so a Ctrl+C or CI cancellation that kills the calling script leaves them running. A script that can be interrupted should abort the run on the signal and wait for it to settle, which also removes temporary worktrees:
+
+```ts
+const ac = new AbortController();
+for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => ac.abort());
+await runScript({ script, cwd: process.cwd(), agents, signal: ac.signal }).catch((err) => console.error(err.message));
+```
+
+The library does not do:
 
 - **Approvals:** callers are trusted and run their own scripts; nothing is gated.
 - **Agent discovery:** `~/.pi/agent/agents` and `.pi/agents` are not read; pass every agent in `agents`.
@@ -96,7 +108,7 @@ Both functions validate every agent with the rules for agent files (plus unique 
 - `approvals.ts` — per-project ultraspawn auto-approval file.
 - `types.ts` — shared types (`SingleResult`, `SubagentDetails`, `SubagentSpend`), constants, pure result helpers.
 - `agents.ts` — agent definition validation and filesystem discovery of `*.md` agent definitions (user + optional project scope).
-- `tests/` — `npm test` (node:test, fake runner + real git in temp dirs; needs Node ≥ 22.18 for TypeScript type stripping) and `npm run smoke` (real `pi` children, costs a few cents).
+- `tests/` — `npm test` (node:test, fake runner + real git in temp dirs; needs Node ≥ 22.19) and `npm run smoke` (real `pi` children, costs a few cents).
 
 ## Departures from upstream
 

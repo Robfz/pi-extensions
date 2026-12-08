@@ -205,7 +205,9 @@ function errorLocation(stack: string | undefined): string | undefined {
 }
 
 export function runUltraspawn(opts: UltraspawnRunOptions): Promise<UltraspawnRunOutcome> {
-	const concurrency = Math.max(1, Math.floor(opts.concurrency ?? DEFAULT_ULTRASPAWN_CONCURRENCY));
+	// A non-finite limit (NaN from an unset env var) would make every slot wait forever.
+	const requested = Number.isFinite(opts.concurrency) ? (opts.concurrency as number) : DEFAULT_ULTRASPAWN_CONCURRENCY;
+	const concurrency = Math.max(1, Math.floor(requested));
 	const piAgents = opts.agents.filter((a) => a.runner === "pi");
 	const piAgentNames = piAgents.map((a) => a.name);
 	const wtOps: WorktreeOps = {

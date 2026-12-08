@@ -5,6 +5,9 @@
  * There is no approval gating: callers are trusted code running their own scripts. There is also no agent
  * discovery and no saved-ultraspawn lookup; callers pass every agent they use. Children run `pi` from PATH
  * (or `piCommand`), never the calling script.
+ *
+ * Children run in their own process groups and are only killed through `signal`: a caller that can be
+ * interrupted should abort the signal on SIGINT/SIGTERM and wait for the call to settle before exiting.
  */
 
 import { randomUUID } from "node:crypto";
@@ -33,10 +36,10 @@ export interface RunScriptOptions extends CommonOptions {
 	args?: unknown;
 	/** Run name used in error messages; default "inline". */
 	name?: string;
-	/** Max concurrent child agents; default 16. */
+	/** Max concurrent child agents; default 16 (also when not a finite number). */
 	concurrency?: number;
-	/** Receives each line the script logs, once, in order. */
-	onLog?: (line: string) => void;
+	/** Receives each `log()` entry once, in order, untruncated; an entry may contain newlines. */
+	onLog?: (text: string) => void;
 }
 
 export interface RunAgentOptions extends CommonOptions {
@@ -54,13 +57,17 @@ export interface RunAgentResult {
 	usage: UsageStats;
 }
 
-/** Validated copies of `agents`; throws on the first invalid agent or duplicate name. */
+/** Validated, normalized copies of `agents`; throws on the first invalid agent or duplicate name. */
 function validateAgents(agents: AgentConfig[]): AgentConfig[] {
 	const names = new Set<string>();
-	return agents.map((agent) => {
+	return agents.map((agent, i) => {
+		const label = typeof agent.name === "string" && agent.name ? JSON.stringify(agent.name) : `at index ${i}`;
+		const invalid = (problem: string) => new Error(`Invalid agent ${label}: ${problem}`);
 		const result = validateAgentFields(agent);
-		if (!result.ok) throw new Error(`Invalid agent ${JSON.stringify(agent.name)}: ${result.error}`);
-		if (names.has(result.fields.name)) throw new Error(`Invalid agent "${result.fields.name}": duplicate name`);
+		if (!result.ok) throw invalid(result.error);
+		// Agent files always have a body; the runner calls string methods on it.
+		if (typeof agent.systemPrompt !== "string") throw invalid("systemPrompt must be a string");
+		if (names.has(result.fields.name)) throw invalid("duplicate name");
 		names.add(result.fields.name);
 		return { ...agent, ...result.fields };
 	});
@@ -98,9 +105,16 @@ export async function runScript(options: RunScriptOptions): Promise<unknown> {
 	return outcome.result;
 }
 
-/** Runs one agent on `task`. A failing child resolves with `ok: false`; only invalid agents reject. */
+/**
+ * Runs one agent on `task`. A failing or aborted child resolves with `ok: false`; invalid agents and an
+ * `agent` name missing from `agents` reject.
+ */
 export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult> {
 	const agents = validateAgents(options.agents);
+	if (!agents.some((a) => a.name === options.agent)) {
+		const available = agents.map((a) => JSON.stringify(a.name)).join(", ") || "none";
+		throw new Error(`Unknown agent ${JSON.stringify(options.agent)}. Available agents: ${available}`);
+	}
 	const result = await runSingleAgent({
 		defaultCwd: options.cwd,
 		agents,

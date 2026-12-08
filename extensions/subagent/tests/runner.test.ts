@@ -107,6 +107,8 @@ describe("runSingleAgent", () => {
 		assert.equal(getFinalOutput(r.messages), "stubborn hello");
 		assert.equal(r.usage.cost, 0.0125);
 		assert.equal(r.usage.turns, 1);
+		assert.equal(r.provider, "fake");
+		assert.equal(r.modelId, "fake-model");
 		assert.deepEqual(updates, [1]);
 		assert.equal(live.size, 0, "abort listener removed on close");
 

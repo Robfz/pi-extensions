@@ -17,7 +17,9 @@
  *
  * Uses JSON mode to capture structured output from subagents.
  *
- * Publishes cumulative subagent spend on `pi.events` (`subagent:spend`) for the status-bar extension.
+ * Publishes cumulative subagent spend on `pi.events` (`subagent:spend`) for the status-bar extension, and
+ * records each finished call's usage as session usage entries (`pi.appendUsage`, kind "subagent") so pi's
+ * session cost and stats count it.
  *
  * This file holds tool registration, spend tracking, approval, and mode dispatch; the child-process
  * runner lives in runner.ts, the ultraspawn runtime in ultraspawn.ts, TUI rendering in render.ts,
@@ -53,6 +55,7 @@ import {
 	SUBAGENT_SPEND_CHANNEL,
 	type SubagentSpend,
 	subagentCost,
+	subagentUsageRecords,
 	TOOL_NAME,
 	truncateOutput,
 	type UltraspawnDetails,
@@ -229,6 +232,7 @@ export default function (pi: ExtensionAPI) {
 	pi.on("tool_execution_end", (event) => {
 		if (event.toolName !== TOOL_NAME) return;
 		inFlight.delete(event.toolCallId);
+		for (const record of subagentUsageRecords(event.result?.details)) pi.appendUsage(record);
 		committedCost += subagentCost(event.result?.details);
 		hasCommitted = true;
 		emitSpend();

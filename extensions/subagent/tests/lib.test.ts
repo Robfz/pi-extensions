@@ -225,7 +225,7 @@ describe("runAgent", () => {
 
 	test("normalizes agent fields the way agent files are read", async () => {
 		fs.rmSync(marker, { force: true });
-		const loose = { ...piAgent("loose"), runner: undefined, tools: "read, bash" } as unknown as AgentDefinition;
+		const loose = { ...piAgent("loose"), tools: "read, bash" } as unknown as AgentDefinition;
 		const result = await runAgent({ cwd: tmp, agents: [loose], agent: "loose", task: "hi" });
 		assert.equal(result.ok, true);
 		const [args] = recordedRuns();
@@ -236,7 +236,6 @@ describe("runAgent", () => {
 describe("agent validation", () => {
 	const cases: [string, AgentDefinition[], RegExp][] = [
 		["bad thinking level", [piAgent("general"), piAgent("deep", { thinking: "huge" as never })], /"deep".*thinking "huge"/],
-		["unknown runner", [piAgent("general"), piAgent("ext", { runner: "docker" as never })], /"ext".*runner "docker"/],
 		["duplicate name", [piAgent("general"), piAgent("general", { model: "x" })], /"general".*duplicate/],
 		["missing name", [piAgent("general"), piAgent("")], /agent at index 1: name is required/],
 		["missing systemPrompt", [piAgent("general"), piAgent("bare", { systemPrompt: undefined as never })], /"bare".*systemPrompt/],

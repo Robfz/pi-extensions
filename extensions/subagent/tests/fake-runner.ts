@@ -142,7 +142,6 @@ export function piAgent(name: string, extra: Partial<AgentConfig> = {}): AgentCo
 	return {
 		name,
 		description: `${name} test agent`,
-		runner: "pi",
 		systemPrompt: "",
 		source: "user",
 		filePath: "<memory>",
@@ -150,13 +149,9 @@ export function piAgent(name: string, extra: Partial<AgentConfig> = {}): AgentCo
 	};
 }
 
-/** general + scout (pi) and cross (cursor). */
+/** general + scout. */
 export function testAgents(): AgentConfig[] {
-	return [
-		piAgent("general"),
-		piAgent("scout", { excludedTools: ["write"] }),
-		{ ...piAgent("cross"), runner: "cursor" },
-	];
+	return [piAgent("general"), piAgent("scout", { excludedTools: ["write"] })];
 }
 
 let runCounter = 0;

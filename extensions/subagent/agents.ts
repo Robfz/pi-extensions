@@ -8,16 +8,6 @@ import { getAgentDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
 
 export type AgentScope = "user" | "project" | "both";
 
-/** Which CLI executes the agent: pi (default) or Cursor's cursor-agent. */
-export type AgentRunner = "pi" | "cursor";
-
-const VALID_RUNNERS: readonly string[] = ["pi", "cursor"];
-
-/** Execution mode for the cursor runner: plan (read-only) or ask (Q&A, read-only). */
-export type AgentMode = "plan" | "ask";
-
-const VALID_MODES: readonly string[] = ["plan", "ask"];
-
 /** pi `--thinking` levels. */
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -26,15 +16,12 @@ const VALID_THINKING: readonly string[] = ["off", "minimal", "low", "medium", "h
 export interface AgentConfig {
 	name: string;
 	description: string;
-	runner: AgentRunner;
 	tools?: string[];
-	/** Only used by the pi runner (maps to `pi --exclude-tools`). */
+	/** Maps to `pi --exclude-tools`. */
 	excludedTools?: string[];
 	model?: string;
-	/** Only used by the pi runner (maps to `pi --thinking`). */
+	/** Maps to `pi --thinking`. */
 	thinking?: ThinkingLevel;
-	/** Only used by the cursor runner (maps to `cursor-agent --mode`). */
-	mode?: AgentMode;
 	systemPrompt: string;
 	source: "user" | "project";
 	filePath: string;
@@ -60,12 +47,13 @@ function parseToolList(value: unknown): string[] | undefined | null {
 	return list.length > 0 ? list : undefined;
 }
 
-/** Agent definition fields before validation, as written in frontmatter or passed by a library caller. */
+/**
+ * Agent definition fields before validation, as written in frontmatter or passed by a library caller.
+ * Keys not listed here are ignored.
+ */
 export type RawAgentFields = {
 	name?: unknown;
 	description?: unknown;
-	runner?: unknown;
-	mode?: unknown;
 	model?: unknown;
 	thinking?: unknown;
 	tools?: unknown;
@@ -74,12 +62,12 @@ export type RawAgentFields = {
 
 export type AgentFields = Pick<
 	AgentConfig,
-	"name" | "description" | "runner" | "tools" | "excludedTools" | "model" | "thinking" | "mode"
+	"name" | "description" | "tools" | "excludedTools" | "model" | "thinking"
 >;
 
 /**
- * Applies the agent definition rules and returns the normalized fields (tool lists split and trimmed,
- * runner defaulted to pi), or the first invalid field and why.
+ * Applies the agent definition rules and returns the normalized fields (tool lists split and trimmed),
+ * or the first invalid field and why.
  */
 export function validateAgentFields(raw: RawAgentFields): { ok: true; fields: AgentFields } | { ok: false; error: string } {
 	const fail = (error: string) => ({ ok: false as const, error });
@@ -97,25 +85,8 @@ export function validateAgentFields(raw: RawAgentFields): { ok: true; fields: Ag
 	const excludedTools = parseToolList(raw.excludedTools);
 	if (excludedTools === null) return fail("excludedTools must be a comma-separated string or a string array");
 
-	if (raw.runner && !VALID_RUNNERS.includes(raw.runner as string)) {
-		return fail(`runner ${JSON.stringify(raw.runner)} is not one of: ${VALID_RUNNERS.join(", ")}`);
-	}
-
-	// `mode` is only enforced by the cursor runner; elsewhere the promised read-only restriction would silently not apply.
-	if (raw.mode && !VALID_MODES.includes(raw.mode as string)) {
-		return fail(`mode ${JSON.stringify(raw.mode)} is not one of: ${VALID_MODES.join(", ")}`);
-	}
-	if (raw.mode && raw.runner !== "cursor") return fail("mode is only supported by the cursor runner");
-
 	// An empty `thinking:` parses as null and counts as absent, like the tool lists.
 	const thinking = raw.thinking ?? undefined;
-
-	// `excludedTools` and `thinking` have no cursor-agent equivalent.
-	if (raw.runner === "cursor") {
-		if (excludedTools) return fail("excludedTools is not supported by the cursor runner");
-		if (thinking !== undefined) return fail("thinking is not supported by the cursor runner");
-	}
-
 	if (thinking !== undefined && (typeof thinking !== "string" || !VALID_THINKING.includes(thinking))) {
 		return fail(`thinking ${JSON.stringify(thinking)} is not one of: ${VALID_THINKING.join(", ")}`);
 	}
@@ -125,13 +96,10 @@ export function validateAgentFields(raw: RawAgentFields): { ok: true; fields: Ag
 		fields: {
 			name: raw.name,
 			description: raw.description,
-			runner: (raw.runner as AgentRunner) || "pi",
 			tools,
 			excludedTools,
 			model,
 			thinking: thinking as ThinkingLevel | undefined,
-			// A falsy mode passed the checks above as absent.
-			mode: (raw.mode || undefined) as AgentMode | undefined,
 		},
 	};
 }

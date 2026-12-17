@@ -19,7 +19,7 @@ describe("subagentUsageRecords", () => {
 					usage: { ...emptyUsage(), input: 10, output: 5, cacheRead: 3, cacheWrite: 2, cost: 0.5 },
 				}),
 				result({ agent: "idle" }),
-				result({ agent: "cursor", model: "composer-2.5-fast", usage: { ...emptyUsage(), input: 7 } }),
+				result({ agent: "worker", model: "claude-haiku-4-5", usage: { ...emptyUsage(), input: 7 } }),
 			],
 		});
 		assert.deepEqual(records, [
@@ -40,7 +40,7 @@ describe("subagentUsageRecords", () => {
 			{
 				kind: "subagent",
 				provider: "unknown",
-				model: "composer-2.5-fast",
+				model: "claude-haiku-4-5",
 				usage: {
 					input: 7,
 					output: 0,
@@ -49,7 +49,7 @@ describe("subagentUsageRecords", () => {
 					totalTokens: 7,
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 				},
-				note: "cursor",
+				note: "worker",
 			},
 		]);
 	});

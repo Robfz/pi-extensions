@@ -3,7 +3,7 @@
 Subagent definitions consumed by the `subagent` extension's `spawn` tool (see [`../extensions/subagent/`](../extensions/subagent/)).
 
 - **Pi scans:** `~/.pi/agent/agents/*.md` (user scope, always loaded). The `spawn` tool also reads `.pi/agents/*.md` from the project tree when `agentScope: "both"` or `"project"`.
-- **Format:** Markdown with YAML frontmatter. Required keys: `name`, `description`. Optional: `tools` (comma-separated allowlist → `pi --tools`), `excludedTools` (comma-separated denylist → `pi --exclude-tools`, pi runner only; the agent gets pi's default tools plus extension/MCP tools, minus the listed exact names; applied after `tools:` if both are set), `model` (pi runner: `provider/id`, e.g. `anthropic/claude-opus-5-5`; a bare id fails when several authenticated providers offer it), `thinking` (pi runner only: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max` → `pi --thinking`; an invalid value or a cursor agent with `thinking:` is skipped), `runner` (`pi` default, or `cursor` for Cursor CLI — see below), `mode` (cursor runner only: `plan` or `ask` for CLI-enforced read-only).
+- **Format:** Markdown with YAML frontmatter. Required keys: `name`, `description`. Optional: `tools` (comma-separated allowlist → `pi --tools`), `excludedTools` (comma-separated denylist → `pi --exclude-tools`; the agent gets pi's default tools plus extension/MCP tools, minus the listed exact names; applied after `tools:` if both are set), `model` (`provider/id`, e.g. `anthropic/claude-opus-5-5`; a bare id fails when several authenticated providers offer it), `thinking` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max` → `pi --thinking`). An agent with an invalid value for one of these keys is skipped (surfaces as "Unknown agent"); any other frontmatter key is ignored.
 
   ```markdown
   ---
@@ -34,7 +34,6 @@ Bundled agents (from the upstream `subagent` extension example; descriptions loc
 | `planner` | Implementation plans from context | Fable 5.2 | read, grep, find, ls |
 | `worker` | General-purpose, full capabilities; default for work requiring judgment | Opus 5.5 | (all default) |
 | `reviewer` | Code review (read-only bash for `git diff`/`log`/`show`) | Opus 5.5 | read, grep, find, ls, bash |
-| `cursor-worker` | Fast worker on Cursor CLI (`runner: cursor`); prefer for mechanical or bulk edits | Composer 2.5 Fast | (all cursor-agent tools) |
 
 Local additions:
 
@@ -54,17 +53,6 @@ Ultraspawn agents (used by `spawn` ultraspawn scripts such as [`../ultraspawns/r
 | `verifier` | Verifies one finding by running code in a throwaway worktree: repro tests, test suites, dependency installs; never commits | Opus 5.5 | (all default) |
 | `rule-reviewer` | Checks a change against one project rule (an ADR-like markdown file): whether it applies, and each violation the change introduces | Sonnet 5.5 | read, grep, find, ls, bash (read-only by prompt) |
 
-No agent can launch agents of its own: the pi runner always adds `spawn` and `subagent` to `--exclude-tools`, in every mode and whatever the agent file says, and cursor-runner agents don't get pi's tools at all.
-
-## Cursor runner
-
-Agents with `runner: cursor` execute via `cursor-agent -p --output-format stream-json --force --trust` instead of a `pi` subprocess:
-
-- `model` takes Cursor model slugs (`cursor-agent models`), e.g. `composer-2.5`, `composer-2.5-fast`, `gpt-5.3-codex`.
-- The markdown body is embedded in the prompt inside `<agent-instructions>` tags (cursor-agent has no system-prompt flag).
-- `tools:` frontmatter is ignored and `excludedTools:` is rejected (agent skipped), since cursor-agent has no allowlist/denylist flag. By default runs are `--force` (writes allowed). For read-only agents, set `mode: plan` (or `ask`) — it maps to `cursor-agent --mode` and blocks writes at the CLI level even with `--force` (edit attempts become inert plan proposals; the run still terminates cleanly). `mode:` on non-cursor runners is rejected (agent skipped), since nothing would enforce it there.
-- Requires `cursor-agent` on PATH and auth (`cursor-agent login` or `CURSOR_API_KEY`).
-- Token usage is read from the terminal `result` event (input/output/cache-read/cache-write); dollar cost and context size aren't reported by the Cursor CLI. Stats show tokens, turns, wall-clock duration, and model. Tool results are captured into the tool-call details.
-- Agents with an unrecognized `runner:` value are skipped entirely (surfaces as "Unknown agent") rather than silently run on pi.
+No agent can launch agents of its own: every child gets `spawn` and `subagent` added to `--exclude-tools`, in every mode and whatever the agent file says.
 
 Reference: `examples/extensions/subagent/` in the locally installed `@earendil-works/pi-coding-agent` package.

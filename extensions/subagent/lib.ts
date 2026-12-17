@@ -11,19 +11,17 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { type AgentConfig, type AgentFields, type AgentRunner, validateAgentFields } from "./agents.ts";
+import { type AgentConfig, type AgentFields, validateAgentFields } from "./agents.ts";
 import { type RunSpec, runSingleAgent } from "./runner.ts";
 import { emptyUsage, errorMessage, getFinalOutput, getResultOutput, isFailedResult, type SingleResult, type UsageStats } from "./types.ts";
 import { runUltraspawn } from "./ultraspawn.ts";
 
-export type { AgentMode, AgentRunner, ThinkingLevel } from "./agents.ts";
+export type { ThinkingLevel } from "./agents.ts";
 export type { UsageStats } from "./types.ts";
 
 /** An agent as the library takes it: the frontmatter fields of an agent file plus its body as `systemPrompt`. */
-export type AgentDefinition = Omit<AgentFields, "runner"> & {
-	/** Default "pi". Ultraspawn scripts run pi agents only. */
-	runner?: AgentRunner;
-	/** The agent's instructions (pi: appended to the system prompt; cursor: embedded in the prompt); may be empty. */
+export type AgentDefinition = AgentFields & {
+	/** The agent's instructions, appended to the child's system prompt; may be empty. */
 	systemPrompt: string;
 };
 

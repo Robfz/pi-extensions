@@ -39,7 +39,7 @@ export interface SingleResult {
 	usage: UsageStats;
 	/** Display model: the agent's frontmatter `model` or, without one, the model the child reported. */
 	model?: string;
-	/** Provider and model id from the child's first assistant message (cursor: init event); attribute `usage`. */
+	/** Provider and model id from the child's first assistant message; attribute `usage`. */
 	provider?: string;
 	modelId?: string;
 	durationMs?: number;
@@ -60,7 +60,7 @@ export type SubagentDetails = LegacyDetails | UltraspawnDetails;
 /** Default agent for ultraspawn `agent()` calls that name none. */
 export const DEFAULT_ULTRASPAWN_AGENT = "general";
 export const DEFAULT_ULTRASPAWN_CONCURRENCY = 16;
-/** Forced off for every pi-runner child in every mode: only the main session orchestrates. */
+/** Forced off for every child in every mode: only the main session orchestrates. */
 export const DELEGATION_TOOLS = [TOOL_NAME, "subagent"];
 
 /** `agent()` call parameters sent from the worker to the host. */

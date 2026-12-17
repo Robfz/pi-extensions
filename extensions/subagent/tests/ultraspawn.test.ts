@@ -235,7 +235,6 @@ describe("child specs", () => {
 		assert.equal(fake.specs.length, 2);
 		for (const spec of fake.specs) {
 			assert.ok(spec.task.includes("<ultraspawn-instructions>"));
-			// cursor agents are not offered for follow-ups
 			assert.ok(spec.task.includes("one of: general, scout)"), spec.task);
 		}
 		assert.equal(fake.specs[1].agentName, "scout");
@@ -268,13 +267,12 @@ describe("child specs", () => {
 });
 
 describe("failures come back as values", () => {
-	test("failed child, unknown agent, cursor agent; script continues", async () => {
+	test("failed child, unknown agent; script continues", async () => {
 		const script = `
 			const failed = await agent("x", { label: "L" });
 			const unknown = await agent("x", { agent: "ghost" });
-			const cursor = await agent("x", { agent: "cross" });
 			const fine = await agent("y");
-			return { failed, unknown, cursor, fine };`;
+			return { failed, unknown, fine };`;
 		const plan: FakePlan = (_spec, i) => (i === 0 ? { stopReason: "error", errorMessage: "child blew up", output: "partial" } : {});
 		const { fake, outcome } = run(script, plan);
 		const { details, result } = await outcome;
@@ -288,11 +286,8 @@ describe("failures come back as values", () => {
 		assert.equal(r.unknown.ok, false);
 		assert.equal(r.unknown.reason, "unknown-agent");
 		assert.match(r.unknown.error ?? "", /Unknown agent "ghost"/);
-		assert.equal(r.cursor.ok, false);
-		assert.equal(r.cursor.reason, "unknown-agent");
-		assert.match(r.cursor.error ?? "", /cursor/);
 		assert.equal(r.fine.ok, true);
-		// unknown/cursor never reach the runner and are not counted as spawned
+		// unknown agents never reach the runner and are not counted as spawned
 		assert.equal(fake.specs.length, 2);
 		assert.equal(details.spawned, 2);
 	});
@@ -538,12 +533,12 @@ describe("follow-ups", () => {
 
 	test("through runUltraspawn", async () => {
 		const { details, result } = await run(`return await agent("x");`, {
-			output: 'answer\n```followups\n[{"task": "more", "agent": "general"}, {"task": "c", "agent": "cross"}]\n```',
+			output: 'answer\n```followups\n[{"task": "more", "agent": "general"}, {"task": "c", "agent": "ghost"}]\n```',
 		}).outcome;
 		assertDone(details);
 		const r = result as UltraspawnAgentResult;
 		assert.equal(r.output, "answer");
-		assert.deepEqual(r.followUps, [{ task: "more", agent: "general" }], "cursor agents are not valid follow-up targets");
+		assert.deepEqual(r.followUps, [{ task: "more", agent: "general" }], "unknown agents are not valid follow-up targets");
 	});
 });
 

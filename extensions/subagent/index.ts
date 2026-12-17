@@ -2,11 +2,8 @@
  * Subagent Tool (`spawn`) - Delegate tasks to specialized agents
  *
  * Spawns a separate child process for each subagent invocation,
- * giving it an isolated context window. Agents run on one of two
- * runners (frontmatter `runner:`):
- *   - pi (default): `pi --mode json -p --no-session`
- *   - cursor: `cursor-agent -p --output-format stream-json --force --trust`
- *     (optional frontmatter `mode: plan|ask` maps to `--mode` for read-only runs)
+ * giving it an isolated context window. Each child runs
+ * `pi --mode json -p --no-session`.
  *
  * Supports four modes:
  *   - Single: { agent: "name", task: "..." }
@@ -347,7 +344,7 @@ export default function (pi: ExtensionAPI) {
 					source,
 					filePath: saved?.filePath,
 					script,
-					agentCount: agents.filter((a) => a.runner === "pi").length,
+					agentCount: agents.length,
 					agentScope,
 					agents,
 					projectAgentsDir: discovery.projectAgentsDir,

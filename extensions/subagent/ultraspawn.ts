@@ -208,8 +208,7 @@ export function runUltraspawn(opts: UltraspawnRunOptions): Promise<UltraspawnRun
 	// A non-finite limit (NaN from an unset env var) would make every slot wait forever.
 	const requested = Number.isFinite(opts.concurrency) ? (opts.concurrency as number) : DEFAULT_ULTRASPAWN_CONCURRENCY;
 	const concurrency = Math.max(1, Math.floor(requested));
-	const piAgents = opts.agents.filter((a) => a.runner === "pi");
-	const piAgentNames = piAgents.map((a) => a.name);
+	const agentNames = opts.agents.map((a) => a.name);
 	const wtOps: WorktreeOps = {
 		getRepoRoot: opts.worktrees?.getRepoRoot ?? worktree.getRepoRoot,
 		createIsolatedWorktree: opts.worktrees?.createIsolatedWorktree ?? worktree.createIsolatedWorktree,
@@ -310,10 +309,7 @@ export function runUltraspawn(opts: UltraspawnRunOptions): Promise<UltraspawnRun
 		if (!call.prompt.trim()) return failedResult(who, "error", "agent(): prompt must be a non-empty string");
 		const agent = opts.agents.find((a) => a.name === agentName);
 		if (!agent) {
-			return failedResult(who, "unknown-agent", `Unknown agent "${agentName}". Available: ${piAgentNames.join(", ") || "none"}`);
-		}
-		if (agent.runner !== "pi") {
-			return failedResult(who, "unknown-agent", `Agent "${agentName}" runs on ${agent.runner}; ultraspawns run pi agents only`);
+			return failedResult(who, "unknown-agent", `Unknown agent "${agentName}". Available: ${agentNames.join(", ") || "none"}`);
 		}
 		const { schema, timeout, isolation } = call;
 		if (schema !== undefined) {
@@ -422,7 +418,7 @@ export function runUltraspawn(opts: UltraspawnRunOptions): Promise<UltraspawnRun
 			}
 
 			const schema = call.schema;
-			const firstTask = composeUltraspawnTask(call.prompt, piAgentNames, schema);
+			const firstTask = composeUltraspawnTask(call.prompt, agentNames, schema);
 			let task = firstTask;
 			let result: UltraspawnAgentResult | undefined;
 			for (let attempt = 0; !result; attempt++) {
@@ -434,7 +430,7 @@ export function runUltraspawn(opts: UltraspawnRunOptions): Promise<UltraspawnRun
 				const r = await runAttempt(row, { task, cwd, signal: ctrl.signal });
 				addUsage(usage, r.usage);
 				const raw = getFinalOutput(r.messages);
-				const { output, followUps } = parseFollowUps(raw, piAgentNames);
+				const { output, followUps } = parseFollowUps(raw, agentNames);
 				const ok = { ...base, output, followUps, model: r.model };
 				if (isFailedResult(r)) {
 					const why = r.stopReason === "aborted" ? stopped(r) : { reason: "error" as const, error: getResultOutput(r) };

@@ -20,7 +20,6 @@ const MODEL = process.env.SMOKE_MODEL ?? "anthropic/claude-haiku-4-5";
 const agent: AgentConfig = {
 	name: "smoke",
 	description: "smoke test agent",
-	runner: "pi",
 	model: MODEL,
 	systemPrompt: "Answer tersely. Do exactly what the task says and nothing more.",
 	source: "user",

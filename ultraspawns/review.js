@@ -9,7 +9,7 @@
 // (3 reviewers), judge (dedupe), challenge (one adversarial reviewer for the whole list), verify
 // (one verifier per surviving critical or major finding, isolated worktree), rules (placeholder).
 // Returns a markdown report: verified findings in the main table, unconfirmed ones (verification
-// inconclusive or failed) and minor ones (challenged by reading, not verified by running code) in
+// inconclusive or failed) and minor ones (not verified by running code) in
 // their own sections, not-reproduced and refuted ones in appendices.
 
 const SEVERITIES = ["critical", "major", "minor"];
@@ -19,6 +19,10 @@ const ANGLES = {
   maintainability: "design (abstractions, coupling, duplication, naming, consistency with the surrounding codebase) and tests (missing or weak tests for the changed behavior, tests that cannot fail, flaky patterns)",
 };
 const VERIFY_TIMEOUT_MS = 15 * 60 * 1000;
+const severityGuide = `Severity:
+- critical: data loss, a security hole, or the change's main purpose is broken.
+- major: wrong behavior in a realistic case, or a design flaw that is expensive to undo.
+- minor: a real defect with limited impact.`;
 
 const str = { type: "string", minLength: 1 };
 const severity = { type: "string", enum: SEVERITIES };
@@ -116,10 +120,7 @@ Changed files:
 ${list(t.changedFiles)}
 Summary: ${t.summary}
 
-Severity:
-- critical: data loss, a security hole, or the change's main purpose is broken.
-- major: wrong behavior in a realistic case, or a design flaw that is expensive to undo.
-- minor: a real defect with limited impact.
+${severityGuide}
 Leave out anything below minor: style preferences, optional polish, hypothetical cases with no realistic trigger.
 
 Report only issues the change introduces or makes reachable, each anchored to a file and line in the new code (omit line only if no single line applies). Evidence quotes the code or states the trigger. An empty list is a valid result.`,
@@ -179,7 +180,9 @@ const verified = toVerify.length === 0 ? [] : await phase("verify", () => parall
 Finding:
 ${JSON.stringify(f, null, 2)}
 
-Adversarial challenge: ${challengeText(f)}`,
+Adversarial challenge: ${challengeText(f)}
+
+${severityGuide}`,
     { agent: "verifier", schema: VERIFY_SCHEMA, label: f.id, isolation: "worktree", timeout: VERIFY_TIMEOUT_MS },
 )));
 
@@ -191,7 +194,7 @@ await phase("rules", async () => {
 
 // ── report ──────────────────────────────────────────────────────────────────
 // Buckets: verified (actionable), unconfirmed (inconclusive, or verification failed), minor
-// (survived the challenge, not run), not reproduced, refuted. Only verified findings go in the
+// (not refuted, not run), not reproduced, refuted. Only verified findings go in the
 // main table.
 const rows = findings.map((f) => {
   const v = verified[toVerify.indexOf(f)];
@@ -261,7 +264,7 @@ if (minor.length) {
   out.push(
     "## Minor findings",
     "",
-    "Checked by reading the code, not by running it.",
+    "Not verified by running code. Each line ends with the challenger's verdict, or why there is none.",
     "",
   );
   for (const { f } of minor) out.push(`- **${f.id}** \`${loc(f)}\` · ${f.title}: ${cell(f.description)} _Challenge: ${cell(challengeText(f))}_`);

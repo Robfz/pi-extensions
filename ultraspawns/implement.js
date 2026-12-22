@@ -25,7 +25,7 @@
 // Round 1: review (one rule-reviewer per rule + 3 angle reviewers), judge (dedupe), challenge
 // (one adversarial reviewer per critical or major finding), verify (optional), fix (every
 // surviving finding; the fixer may decline a minor one).
-// Later rounds: one reviewer rechecks the fixes, then challenge, verify, and fix run for critical
+// Later rounds: one reviewer rechecks the fixes, reviewers that failed run again, then challenge, verify, and fix run for critical
 // and major findings only. The loop ends when a round leaves none of those; minor findings from
 // later rounds are reported, not fixed, because a reviewer can always find another one.
 // Returns a markdown report that leads with follow-ups: important deviations from the spec,
@@ -132,10 +132,11 @@ const cell = (s) => String(s).replace(/\|/g, "\\|").replace(/\n/g, " ");
 const oneLine = (f) => `**${f.id}** ${f.severity} · \`${loc(f)}\` · ${f.title}`;
 const blocking = (f) => f.severity !== "minor";
 const specBlock = `<spec>\n${spec}\n</spec>`;
-const findingGuide = `Severity:
+const severityGuide = `Severity:
 - critical: data loss, a security hole, or the change's main purpose is broken.
 - major: wrong behavior in a realistic case, an unmet requirement, or a design flaw that is expensive to undo.
-- minor: a real defect with limited impact.
+- minor: a real defect with limited impact.`;
+const findingGuide = `${severityGuide}
 Leave out anything below minor: style preferences, optional polish, hypothetical cases with no realistic trigger.
 
 Report only issues the change introduces or makes reachable, each anchored to a file and line in the new code (omit line only if no single line applies). Evidence quotes the code or states the trigger. An empty list is a valid result.`;
@@ -213,8 +214,8 @@ const firstReviewers = [
   ...rules.map((r) => ({ kind: "rule", source: r.path, label: `rule: ${r.path.split("/").pop()}`, rule: r })),
   ...Object.entries(ANGLES).map(([angle, focus]) => ({ kind: "angle", source: angle, label: angle, focus })),
 ];
-const recheckers = [{ kind: "recheck", source: RECHECK, label: RECHECK }];
-const sources = firstReviewers.map((r) => r.source);
+const rechecker = { kind: "recheck", source: RECHECK, label: RECHECK };
+const sources = [...firstReviewers, rechecker].map((r) => r.source);
 const JUDGE_SCHEMA = {
   type: "object", required: ["findings"],
   properties: { findings: { type: "array", items: {
@@ -227,79 +228,75 @@ const JUDGE_SCHEMA = {
   } } },
 };
 
+const priorFindings = () => (history.length ? `\n\nFindings so far, with their outcomes ("unreported" means the fixer didn't say what it did). Don't repeat a refuted, not-reproduced, declined, cannot-fix or open one without new evidence:
+${JSON.stringify(history.map(({ id, title, file, line, severity, outcome, note }) => ({ id, title, file, line, severity, outcome, note })), null, 2)}` : "");
 const reviewPrompt = {
   rule: (rv) => `Check this change against one project rule: \`${rv.rule.path}\` (${rv.rule.title}).
 
 ${changeTarget}
 
 For context, the change implements this spec:
-${specBlock}`,
+${specBlock}${priorFindings()}`,
   angle: (rv) => `Review a change from one angle only: ${rv.focus}. Other reviewers cover the other angles, so skip issues outside yours.
 
 ${changeTarget}
 
 The change implements this spec:
-${specBlock}
+${specBlock}${priorFindings()}
 
 ${findingGuide}`,
   recheck: () => `A change was reviewed and then fixed. Recheck it, starting with the code the fixes touched. ${changeTarget}
 
 The change implements this spec:
 ${specBlock}
-${rulesLine ? `\n${rulesLine}\n` : ""}
-Findings so far, with their outcomes ("unreported" means the fixer didn't say what it did):
-${JSON.stringify(history.map(({ id, title, file, line, severity, outcome, note }) => ({ id, title, file, line, severity, outcome, note })), null, 2)}
+${rulesLine ? `\n${rulesLine}` : ""}${priorFindings()}
 
 Report:
 - fixed or unreported findings that are still wrong or only partly fixed;
 - regressions, spec departures and rule violations the fixes introduced;
 - correctness bugs in the change that the earlier review missed.
-Don't repeat a refuted, not-reproduced, declined, cannot-fix or open finding without new evidence.
 
 ${findingGuide}`,
 };
 
-let cleanRound = 0; // the round that ended the loop with nothing critical or major to fix
+let reviewers = firstReviewers; // who reviews in the current round
+let failed = []; // reviewers that failed in the latest round and have no later success
+let settled = false; // the loop ended with every reviewer done and nothing left to fix
 for (let round = 1; round <= maxRounds; round++) {
-  const stats = { round, raw: 0, findings: 0, refuted: 0, notReproduced: 0, fixed: 0, declined: 0, cannotFix: 0, open: 0, rulesApplied: 0, failedReviewers: [] };
+  const stats = { round, raw: 0, findings: 0, refuted: 0, notReproduced: 0, fixed: 0, declined: 0, cannotFix: 0, open: 0, rulesApplied: 0 };
   rounds.push(stats);
-  const reviewers = round === 1 ? firstReviewers : recheckers;
 
   const reviews = await phase(`review ${round}`, () => parallel(reviewers, (rv) => run(
     reviewPrompt[rv.kind](rv),
     { agent: rv.kind === "rule" ? "rule-reviewer" : "reviewer", schema: rv.kind === "rule" ? RULE_SCHEMA : ANGLE_SCHEMA, label: `${rv.label} (r${round})`, timeout: TIMEOUT.review },
   )));
 
+  failed = reviewers.filter((_, i) => !reviews[i].ok);
   const raw = [];
   reviews.forEach((r, i) => {
-    if (!r.ok) {
-      stats.failedReviewers.push(reviewers[i].source);
-      return;
-    }
+    if (!r.ok) return;
     if (reviewers[i].kind === "rule" && r.data.applies) stats.rulesApplied++;
     for (const f of r.data.findings) raw.push({ ...f, source: reviewers[i].source });
   });
   stats.raw = raw.length;
-  log(`review ${round}: ${raw.length} raw findings · ${stats.failedReviewers.length}/${reviewers.length} reviewers failed`);
-  if (raw.length === 0) { cleanRound = round; break; }
+  log(`review ${round}: ${raw.length} raw findings · ${failed.length}/${reviewers.length} reviewers failed`);
 
-  // ── judge: only round 1 has several reviewers whose findings can overlap
-  const judged = round > 1 ? undefined : await phase("judge", () => run(
+  // ── judge: a single reviewer's findings don't need merging
+  const judged = raw.length === 0 || reviewers.length === 1 ? undefined : await phase(`judge ${round}`, () => run(
     `Merge and dedupe these code review findings into one list with ids F1, F2, …. ${changeTarget}
 
 Each raw finding carries the source that produced it (a review angle or a rule file); list contributing sources in "sources" and the number of raw findings merged in "merged".
 
 Raw findings:
 ${JSON.stringify(raw, null, 2)}`,
-    { agent: "judge", schema: JUDGE_SCHEMA, label: "judge", timeout: TIMEOUT.judge },
+    { agent: "judge", schema: JUDGE_SCHEMA, label: `judge (r${round})`, timeout: TIMEOUT.judge },
   ));
   const findings = (judged?.ok
     ? judged.data.findings
     : raw.map((f, i) => ({ ...f, id: `F${i + 1}`, sources: [f.source], merged: 1 }))
   ).map((f) => ({ ...f, id: `R${round}-${f.id}` }));
-  if (judged && !judged.ok) log("judge failed: using raw findings without dedupe");
+  if (judged && !judged.ok) log(`judge ${round} failed: using raw findings without dedupe`);
   stats.findings = findings.length;
-  if (findings.length === 0) { cleanRound = round; break; }
 
   // ── challenge: critical and major findings only; the fixer can decline a wrong minor one itself
   const toChallenge = findings.filter(blocking);
@@ -327,7 +324,9 @@ ${JSON.stringify(f, null, 2)}`,
       `Verify this code review finding empirically. Your working directory is a throwaway copy of the repository that already contains the change under review (\`git diff ${head}\` shows it).
 
 Finding:
-${JSON.stringify(f, null, 2)}`,
+${JSON.stringify(f, null, 2)}
+
+${severityGuide}`,
       { agent: "verifier", schema: VERIFY_SCHEMA, label: f.id, isolation: "worktree", timeout: TIMEOUT.verify },
     )));
     toVerify.forEach((f, i) => {
@@ -352,8 +351,10 @@ ${JSON.stringify(f, null, 2)}`,
   };
   leaveOpen(surviving.filter((f) => !toFix.includes(f)));
   if (toFix.length === 0) {
-    if (!surviving.some(blocking)) cleanRound = round;
-    break;
+    if (surviving.some(blocking)) break;
+    if (failed.length === 0) { settled = true; break; }
+    reviewers = failed;
+    continue;
   }
 
   // ── fix
@@ -398,8 +399,10 @@ Deviations: record every place your fixes make the implementation depart further
     log(`fix ${round}: checks fail; stopping the review loop`);
     break;
   }
-  // Everything was declined or can't be fixed: the code is unchanged, so there is nothing to recheck.
-  if (stats.declined + stats.cannotFix === toFix.length) { cleanRound = round; break; }
+  // If everything was declined or can't be fixed, the code is unchanged and needs no recheck.
+  const changed = stats.declined + stats.cannotFix < toFix.length;
+  reviewers = changed ? [rechecker, ...failed.filter((r) => r !== rechecker)] : failed;
+  if (reviewers.length === 0) { settled = true; break; }
 }
 
 // ── audit ───────────────────────────────────────────────────────────────────
@@ -438,25 +441,24 @@ const minor = auditedDeviations.filter((d) => d.importance === "minor");
 const cannotFix = byOutcome("cannot-fix");
 const open = byOutcome("open").filter(blocking);
 const openMinor = byOutcome("open").filter((f) => !blocking(f));
-const failedRounds = rounds.filter((r) => r.failedReviewers.length > 0);
 const checksFail = !final.ok || (final.data.checksRun && !final.data.pass);
 
 const followUps = [
   ...important.map((d) => `- **Deviation:** ${d.what} — ${d.why}`),
   ...cannotFix.map((f) => `- **Cannot fix:** ${oneLine(f)} — ${f.note}`),
   ...open.map((f) => `- **Open:** ${oneLine(f)} — ${f.note}`),
-  ...failedRounds.map((r) => `- **Unreviewed:** round ${r.round}: ${r.failedReviewers.length} reviewer(s) failed: ${r.failedReviewers.join(", ")}`),
+  ...(failed.length ? [`- **Unreviewed:** these reviewers failed and had no successful rerun: ${failed.map((r) => r.source).join(", ")}`] : []),
   ...(checksFail ? [`- **Checks fail:** ${final.ok ? final.data.output : `final check agent failed (${final.reason})`}`] : []),
 ];
 
 const firstLine = spec.split("\n")[0];
 const title = firstLine.length > 100 ? `${firstLine.slice(0, 99)}…` : firstLine;
-const lastRound = rounds.length;
 const unfixable = cannotFix.filter(blocking).length;
-const status = cleanRound && !unfixable && !failedRounds.length ? `nothing critical or major left to fix after ${cleanRound} review round${cleanRound > 1 ? "s" : ""}`
-  : open.length ? `stopped after ${lastRound} round${lastRound > 1 ? "s" : ""} with ${open.length} open critical or major finding${open.length > 1 ? "s" : ""}`
-  : unfixable ? `stopped after ${lastRound} round${lastRound > 1 ? "s" : ""} with ${unfixable} critical or major finding${unfixable > 1 ? "s" : ""} that couldn't be fixed`
-  : `stopped after ${lastRound} round${lastRound > 1 ? "s" : ""}`;
+const after = `after ${rounds.length} review round${rounds.length > 1 ? "s" : ""}`;
+const status = open.length ? `stopped ${after} with ${open.length} open critical or major finding${open.length > 1 ? "s" : ""}`
+  : unfixable ? `stopped ${after} with ${unfixable} critical or major finding${unfixable > 1 ? "s" : ""} that couldn't be fixed`
+  : settled ? `nothing critical or major left to fix ${after}`
+  : `stopped ${after}`;
 const files = (final.ok ? final.data.files : impl.data.filesChanged).filter((f) => !context.includes(f));
 
 const out = [
@@ -482,7 +484,7 @@ const out = [
   "|---|---|---|---|---|---|---|---|---|",
   ...rounds.map((r) => `| ${r.round} | ${r.raw} | ${r.findings} | ${r.refuted} | ${r.notReproduced} | ${r.fixed} | ${r.declined} | ${r.cannotFix} | ${r.open} |`),
   "",
-  ...(rules.length ? [`${rounds[0].rulesApplied} of ${rules.length} project rules applied to the change.`, ""] : []),
+  ...(rules.length ? [`${rounds.reduce((n, r) => n + r.rulesApplied, 0)} of ${rules.length} project rules applied to the change.`, ""] : []),
 ];
 if (openMinor.length) out.push("### Open minor findings", "", ...openMinor.map((f) => `- ${oneLine(f)}: ${cell(f.note)}`), "");
 const declined = byOutcome("declined");

@@ -176,7 +176,7 @@ Tracked in [`settings/settings.json`](settings/settings.json), per-key rationale
 | Key | Value |
 |---|---|
 | `defaultProvider` | `anthropic` |
-| `defaultModel` | `claude-opus-5-5` |
+| `defaultModel` | `claude-opus-5-6` |
 | `defaultThinkingLevel` | `high` |
 | `theme` | `dark` |
 | `editorPaddingX` | `1` |

@@ -3,7 +3,7 @@
 Subagent definitions consumed by the `subagent` extension's `spawn` tool (see [`../extensions/subagent/`](../extensions/subagent/)).
 
 - **Pi scans:** `~/.pi/agent/agents/*.md` (user scope, always loaded). The `spawn` tool also reads `.pi/agents/*.md` from the project tree when `agentScope: "both"` or `"project"`.
-- **Format:** Markdown with YAML frontmatter. Required keys: `name`, `description`. Optional: `tools` (comma-separated allowlist → `pi --tools`), `excludedTools` (comma-separated denylist → `pi --exclude-tools`; the agent gets pi's default tools plus extension/MCP tools, minus the listed exact names; applied after `tools:` if both are set), `model` (`provider/id`, e.g. `anthropic/claude-opus-5-5`; a bare id fails when several authenticated providers offer it), `thinking` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max` → `pi --thinking`). An agent with an invalid value for one of these keys is skipped (surfaces as "Unknown agent"); any other frontmatter key is ignored.
+- **Format:** Markdown with YAML frontmatter. Required keys: `name`, `description`. Optional: `tools` (comma-separated allowlist → `pi --tools`), `excludedTools` (comma-separated denylist → `pi --exclude-tools`; the agent gets pi's default tools plus extension/MCP tools, minus the listed exact names; applied after `tools:` if both are set), `model` (`provider/id`, e.g. `anthropic/claude-opus-5-6`; a bare id fails when several authenticated providers offer it), `thinking` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max` → `pi --thinking`). An agent with an invalid value for one of these keys is skipped (surfaces as "Unknown agent"); any other frontmatter key is ignored.
 
   ```markdown
   ---

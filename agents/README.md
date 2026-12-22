@@ -49,7 +49,7 @@ Ultraspawn agents (used by `spawn` ultraspawn scripts such as [`../ultraspawns/r
 |---|---|---|---|
 | `general` | Default agent for ultraspawn `agent()` calls. Its body is empty on purpose: the agent runs on pi's own system prompt with the task as its only instruction | pi default | (all default) |
 | `judge` | Merges and dedupes findings from several reviewers into one list with stable ids (`F1`, …) | Opus 5.6 | read, grep, find, ls, bash (read-only by prompt) |
-| `adversarial-reviewer` | Tries to refute one finding against the code; verdict `stands` / `refuted` / `uncertain` (`thinking: high`) | Opus 5.6 | read, grep, find, ls, bash (read-only by prompt) |
+| `adversarial-reviewer` | Tries to refute findings against the code; per finding, verdict `stands` / `refuted` / `uncertain` (`thinking: high`) | Opus 5.6 | read, grep, find, ls, bash (read-only by prompt) |
 | `verifier` | Verifies one finding by running code in a throwaway worktree: repro tests, test suites, dependency installs; never commits | Opus 5.6 | (all default) |
 | `rule-reviewer` | Checks a change against one project rule (an ADR-like markdown file): whether it applies, and each violation the change introduces | Sonnet 5.6 | read, grep, find, ls, bash (read-only by prompt) |
 

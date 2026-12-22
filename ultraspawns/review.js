@@ -6,19 +6,17 @@
 //
 // The reviewed change is the working tree against `git merge-base <base> HEAD`: committed,
 // uncommitted, and untracked changes. Phases: target (resolve refs and files), angles
-// (6 reviewers), judge (dedupe), challenge (one adversarial reviewer per finding), verify
-// (one verifier per surviving finding, isolated worktree), rules (placeholder). Returns a
-// markdown report: verified findings in the main table, unconfirmed ones (verification
-// inconclusive or failed) in their own section, not-reproduced and refuted ones in appendices.
+// (3 reviewers), judge (dedupe), challenge (one adversarial reviewer for the whole list), verify
+// (one verifier per surviving critical or major finding, isolated worktree), rules (placeholder).
+// Returns a markdown report: verified findings in the main table, unconfirmed ones (verification
+// inconclusive or failed) and minor ones (challenged by reading, not verified by running code) in
+// their own sections, not-reproduced and refuted ones in appendices.
 
-const SEVERITIES = ["critical", "major", "minor", "info"];
+const SEVERITIES = ["critical", "major", "minor"];
 const ANGLES = {
   correctness: "logic errors, edge cases, error handling, races, broken invariants",
-  security: "injection, authn/authz, secrets, unsafe input handling, path traversal, unsafe deserialization",
-  performance: "algorithmic complexity, N+1 queries, blocking I/O on hot paths, memory growth, needless work",
-  design: "abstractions, coupling, duplication, naming, consistency with the surrounding codebase",
-  tests: "missing or weak tests for the changed behavior, tests that cannot fail, flaky patterns",
-  "API compatibility": "breaking changes to public APIs, CLI flags, config, schemas, wire or file formats",
+  risk: "security (injection, authn/authz, secrets, unsafe input handling, path traversal, unsafe deserialization), breaking changes (public APIs, CLI flags, config, schemas, wire or file formats) and performance (algorithmic complexity, N+1 queries, blocking I/O on hot paths, memory growth)",
+  maintainability: "design (abstractions, coupling, duplication, naming, consistency with the surrounding codebase) and tests (missing or weak tests for the changed behavior, tests that cannot fail, flaky patterns)",
 };
 const VERIFY_TIMEOUT_MS = 15 * 60 * 1000;
 
@@ -50,10 +48,6 @@ const JUDGE_SCHEMA = {
       merged: { type: "integer", minimum: 1 },
     },
   } } },
-};
-const CHALLENGE_SCHEMA = {
-  type: "object", required: ["verdict", "argument"],
-  properties: { verdict: { type: "string", enum: ["stands", "refuted", "uncertain"] }, argument: str },
 };
 const VERIFY_SCHEMA = {
   type: "object", required: ["status", "method", "evidence", "confidence", "severity"],
@@ -112,7 +106,7 @@ if (t.changedFiles.length === 0) {
 
 // ── angles ──────────────────────────────────────────────────────────────────
 const angleResults = await phase("angles", () => parallel(Object.entries(ANGLES), ([angle, focus]) => run(
-  `Review a change set from one angle only: ${angle} (${focus}). Other reviewers cover the other angles, so skip issues outside yours.
+  `Review a change set from one angle only: ${focus}. Other reviewers cover the other angles, so skip issues outside yours.
 
 Target: the working tree against merge base ${t.mergeBase} (base ${t.base}, ${t.commitCount} commits; includes uncommitted changes).
 - Run \`git diff ${t.mergeBase}\` for tracked changes.
@@ -121,6 +115,12 @@ ${list(t.untrackedFiles)}
 Changed files:
 ${list(t.changedFiles)}
 Summary: ${t.summary}
+
+Severity:
+- critical: data loss, a security hole, or the change's main purpose is broken.
+- major: wrong behavior in a realistic case, or a design flaw that is expensive to undo.
+- minor: a real defect with limited impact.
+Leave out anything below minor: style preferences, optional polish, hypothetical cases with no realistic trigger.
 
 Report only issues the change introduces or makes reachable, each anchored to a file and line in the new code (omit line only if no single line applies). Evidence quotes the code or states the trigger. An empty list is a valid result.`,
   { agent: "reviewer", schema: ANGLE_SCHEMA, label: angle },
@@ -148,27 +148,40 @@ ${JSON.stringify(raw, null, 2)}`,
 }
 
 // ── challenge ───────────────────────────────────────────────────────────────
-const challenges = await phase("challenge", () => parallel(findings, (f) => run(
-  `Try to refute this code review finding. The change under review is \`git diff ${t.mergeBase}\` in the current checkout (includes uncommitted and untracked changes).
+const CHALLENGE_SCHEMA = {
+  type: "object", required: ["verdicts"],
+  properties: { verdicts: { type: "array", items: {
+    type: "object", required: ["id", "verdict", "argument"],
+    properties: {
+      id: { type: "string", enum: findings.map((f) => f.id) },
+      verdict: { type: "string", enum: ["stands", "refuted", "uncertain"] }, argument: str,
+    },
+  } } },
+};
+const challenge = findings.length === 0 ? undefined : await phase("challenge", () => run(
+  `Try to refute each of these code review findings. The change under review is \`git diff ${t.mergeBase}\` in the current checkout (includes uncommitted and untracked changes). Return one verdict per finding id.
 
-${JSON.stringify(f, null, 2)}`,
-  { agent: "adversarial-reviewer", schema: CHALLENGE_SCHEMA, label: f.id },
-)));
+${JSON.stringify(findings, null, 2)}`,
+  { agent: "adversarial-reviewer", schema: CHALLENGE_SCHEMA, label: "challenge" },
+));
+const verdictOf = (f) => (challenge?.ok ? challenge.data.verdicts.find((v) => v.id === f.id) : undefined);
+const challengeText = (f) => {
+  const c = verdictOf(f);
+  return c ? `${c.verdict}: ${c.argument}` : `unavailable (${challenge.ok ? "no verdict returned" : challenge.reason})`;
+};
 
 // ── verify ──────────────────────────────────────────────────────────────────
-const toVerify = findings.filter((f, i) => !(challenges[i].ok && challenges[i].data.verdict === "refuted"));
-const verified = await phase("verify", () => parallel(toVerify, (f) => {
-  const c = challenges[findings.indexOf(f)];
-  return run(
+const isRefuted = (f) => verdictOf(f)?.verdict === "refuted";
+const toVerify = findings.filter((f) => f.severity !== "minor" && !isRefuted(f));
+const verified = toVerify.length === 0 ? [] : await phase("verify", () => parallel(toVerify, (f) => run(
     `Verify this code review finding empirically. Your working directory is a throwaway copy of the repository that already contains the change under review (\`git diff ${t.mergeBase}\` shows it).
 
 Finding:
 ${JSON.stringify(f, null, 2)}
 
-Adversarial challenge: ${c.ok ? `${c.data.verdict}: ${c.data.argument}` : `unavailable (${c.reason})`}`,
+Adversarial challenge: ${challengeText(f)}`,
     { agent: "verifier", schema: VERIFY_SCHEMA, label: f.id, isolation: "worktree", timeout: VERIFY_TIMEOUT_MS },
-  );
-}));
+)));
 
 // ── rules ───────────────────────────────────────────────────────────────────
 await phase("rules", async () => {
@@ -177,18 +190,18 @@ await phase("rules", async () => {
 });
 
 // ── report ──────────────────────────────────────────────────────────────────
-// Buckets: verified (actionable), unconfirmed (inconclusive, or verification failed),
-// not reproduced, refuted. Only verified findings go in the main table.
-const rows = findings.map((f, i) => {
-  const c = challenges[i];
-  const vi = toVerify.indexOf(f);
-  const v = vi === -1 ? undefined : verified[vi];
-  const bucket = !v ? "refuted"
+// Buckets: verified (actionable), unconfirmed (inconclusive, or verification failed), minor
+// (survived the challenge, not run), not reproduced, refuted. Only verified findings go in the
+// main table.
+const rows = findings.map((f) => {
+  const v = verified[toVerify.indexOf(f)];
+  const bucket = isRefuted(f) ? "refuted"
+    : !v ? "minor"
     : !v.ok || v.data.status === "inconclusive" ? "unconfirmed"
     : v.data.status === "verified" ? "verified" : "not-reproduced";
   return {
-    f, c, v, bucket,
-    severity: v?.ok ? v.data.severity : f.severity,
+    f, v, bucket,
+    severity: v?.ok && v.data.status === "verified" ? v.data.severity : f.severity,
     confidence: v?.ok ? v.data.confidence : undefined,
   };
 });
@@ -197,10 +210,10 @@ const bySeverity = (a, b) =>
 const inBucket = (name) => rows.filter((r) => r.bucket === name).sort(bySeverity);
 const confirmed = inBucket("verified");
 const unconfirmed = inBucket("unconfirmed");
+const minor = inBucket("minor");
 const notReproduced = inBucket("not-reproduced");
 const refutedRows = inBucket("refuted");
 
-const challengeText = (c) => (c.ok ? `${c.data.verdict}: ${c.data.argument}` : `failed (${c.reason})`);
 const verificationText = (v) => (v.ok
   ? `${v.data.status} (confidence ${v.data.confidence}): ${v.data.method}\n\n${v.data.evidence}`
   : `failed (${v.reason}): ${cell(v.error ?? "").slice(0, 300)}`);
@@ -213,7 +226,7 @@ const detail = (r, heading) => [
   "",
   `**Evidence:** ${r.f.evidence}`,
   "",
-  `**Challenge:** ${challengeText(r.c)}`,
+  `**Challenge:** ${challengeText(r.f)}`,
   "",
   `**Verification:** ${verificationText(r.v)}`,
   "",
@@ -226,7 +239,7 @@ const out = [
   "",
   t.summary,
   "",
-  `**${confirmed.length} verified**, ${unconfirmed.length} unconfirmed, ${notReproduced.length} not reproduced, ${refutedRows.length} refuted · ${angleResults.filter((r) => !r.ok).length} of ${angleResults.length} angle reviewers failed.`,
+  `**${confirmed.length} verified**, ${unconfirmed.length} unconfirmed, ${minor.length} minor, ${notReproduced.length} not reproduced, ${refutedRows.length} refuted · ${angleResults.filter((r) => !r.ok).length} of ${angleResults.length} angle reviewers failed.`,
   "",
 ];
 if (confirmed.length) {
@@ -244,6 +257,16 @@ if (unconfirmed.length) {
   );
   for (const r of unconfirmed) out.push(...detail(r, "###"));
 }
+if (minor.length) {
+  out.push(
+    "## Minor findings",
+    "",
+    "Checked by reading the code, not by running it.",
+    "",
+  );
+  for (const { f } of minor) out.push(`- **${f.id}** \`${loc(f)}\` · ${f.title}: ${cell(f.description)} _Challenge: ${cell(challengeText(f))}_`);
+  out.push("");
+}
 if (notReproduced.length) {
   out.push("## Appendix: not reproduced", "");
   for (const { f, v } of notReproduced) out.push(`- **${f.id}** ${f.severity} · \`${loc(f)}\` · ${f.title}: ${cell(v.data.method)}`);
@@ -251,7 +274,7 @@ if (notReproduced.length) {
 }
 if (refutedRows.length) {
   out.push("## Appendix: refuted findings", "");
-  for (const { f, c } of refutedRows) out.push(`- **${f.id}** ${f.severity} · \`${loc(f)}\` · ${f.title}: ${cell(c.data.argument)}`);
+  for (const { f } of refutedRows) out.push(`- **${f.id}** ${f.severity} · \`${loc(f)}\` · ${f.title}: ${cell(verdictOf(f).argument)}`);
   out.push("");
 }
 out.push(footer());
